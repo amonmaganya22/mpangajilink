@@ -1,25 +1,60 @@
 # MpangajiLink
 
-Kiolesura cha mwanzo cha kusimamia nyumba za kupangisha Dar es Salaam, kilichojengwa kwa Next.js App Router, TypeScript na Tailwind CSS.
+Mfumo wa kusimamia nyumba za kupangisha Dar es Salaam, uliojengwa kwa Next.js App Router, TypeScript, Tailwind CSS, PostgreSQL na Prisma.
 
 ## Kuendesha kwenye kompyuta yako
 
 ```bash
 npm install
+npm run db:generate
+npm run db:deploy
 npm run dev
 ```
 
-Fungua `http://localhost:3000`. Kwa build ya uzalishaji, tumia `npm run build` kisha `npm start`. `npm run typecheck` hukagua aina za TypeScript.
+Fungua `http://localhost:3000`; utaelekezwa kwenye dashboard au ukurasa wa kuingia. Sajili mwenye nyumba kupitia `/sign-up` au `/sign-in`. Kwa build ya uzalishaji, tumia `npm run build` kisha `npm start`. `npm run typecheck` hukagua aina za TypeScript. Ukifanya `npm run build` wakati `next dev` inaendelea, anzisha upya dev server ili assets za `.next` zilingane.
+
+## Kuanzisha database na backend
+
+1. Nakili `.env.example` kuwa `.env` na weka `DATABASE_URL` ya PostgreSQL.
+2. Tengeneza `NEXTAUTH_SECRET` na `NIDA_ENCRYPTION_KEY` tofauti. Endesha amri hii mara mbili na weka thamani za matokeo kwenye `.env.local`:
+
+   ```bash
+   node -e "console.log(require('node:crypto').randomBytes(32).toString('base64'))"
+   ```
+
+   `NIDA_ENCRYPTION_KEY` lazima iwe base64 ya byte 32; usiweke thamani halisi kwenye Git.
+3. Weka mipangilio ya SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) kwa barua pepe za kurejesha nenosiri na mialiko ya wapangaji. Tumia credentials za provider wako na usiziweke kwenye Git.
+4. Tengeneza Prisma Client kisha tumia migrations:
+
+   ```bash
+   npm run db:generate
+   npm run db:deploy
+   ```
+
+   `npm run db:migrate -- --name <jina>` hutengeneza na kutumia migration mpya katika maendeleo ya ndani. Kwa production tumia `npm run db:deploy`.
+
+## Akaunti, roles na API
+
+- `POST /api/auth/register` — sajili akaunti kwa jina, email na nenosiri lenye angalau herufi 12.
+- `/api/auth/[...nextauth]` — kuingia na session kupitia email/nenosiri.
+- `POST /api/auth/forgot-password` na `POST /api/auth/reset-password` — ombi na matumizi ya kiungo cha kubadilisha nenosiri. Jibu la ombi halithibitishi kama email imesajiliwa.
+- `GET` na `POST /api/buildings` — majengo na vyumba; vinapatikana kwa LANDLORD pekee.
+- `GET` na `POST /api/tenants`, `GET /api/tenants/:id` — wapangaji na mikataba, vikiwa vimewekewa mipaka ya mmiliki.
+- `GET` na `POST /api/payments` — rekodi za kodi za kila mwezi, kwa LANDLORD.
+- `/api/invitations` na `/api/invitations/accept` — LANDLORD hutuma mwaliko kwa email; mpangaji hujiunga kupitia kiungo cha mwaliko.
+- `GET /api/profile` — wasifu wa akaunti iliyoingia; `GET /api/admin/stats` — takwimu za ADMIN.
+
+Roles zinazotumika ni `ADMIN`, `LANDLORD` na `TENANT`. Usajili wa kawaida hutengeneza akaunti ya LANDLORD; role haiwezi kuchaguliwa na mteja. Akaunti ya ADMIN inapaswa kupandishwa kwa mkono na msimamizi mwenye ruhusa ya moja kwa moja ya database baada ya usajili, kwa mfano kwa kubadilisha `User.role` ya email husika kuwa `ADMIN`. Usimpe mtumiaji role kwa kupitia public API.
+
+API za majengo, wapangaji na malipo zinahitaji session na ruhusa inayolingana. Rekodi za landlord huchujwa kwa mmiliki aliyeingia. Namba ya NIDA huhifadhiwa ikiwa imesimbwa kwa AES-256-GCM; bila `NIDA_ENCRYPTION_KEY`, mfumo hushindwa badala ya kuhifadhi maandishi wazi.
 
 ## Vilivyopo kwenye UI
 
-- Dashibodi ya mapato, wapangaji, hali ya kodi na vikumbusho vya siku 3–4 kabla ya tarehe husika.
-- Orodha ya wapangaji yenye utafutaji na vichujio vya hali ya malipo.
-- Kurasa kamili za Majengo, Wapangaji, Malipo na Ukumbusho zinazoweza kubadilishwa kwa state ya kivinjari.
-- Fomu ya mfano ya mpangaji yenye mawasiliano, NIDA/kitambulisho, mdhamini, mtu wa dharura, muda wa upangaji na kodi.
-- Fomu ya jengo inayozalisha vyumba kiotomatiki na kubadili hadhi ya kila chumba.
-- Vitendo vya majaribio vya kuongeza mpangaji, kurekodi malipo kwa M-Pesa, Mixx by Yas, Airtel Money, benki au taslimu, nakili ujumbe na kutuma WhatsApp.
+- Dashibodi ya LANDLORD iliyolindwa, inayopakia majengo, vyumba, wapangaji na malipo kutoka API; inaweza kuunda mwaliko wa mpangaji kwa email.
+- Dashibodi ya ADMIN yenye takwimu za mfumo, na ukurasa wa TENANT wa akaunti iliyounganishwa na mwaliko.
+- Kurasa za kuingia, kujisajili, wasifu, kusahau/kubadilisha nenosiri, na kukubali mwaliko. Menyu ya avatar ina Profile na Logout.
+- Vikumbusho vinavyotokana na mikataba iliyohifadhiwa; ujumbe unaweza kunakiliwa au kutumwa kwa WhatsApp.
 
-## Mipaka ya toleo hili
+## Hali ya sasa na mipaka
 
-Hii ni frontend demo: taarifa za awali ni data ya mfano, na mabadiliko ya UI huhifadhiwa kwenye kumbukumbu ya kivinjari tu. Hakuna API, Prisma/PostgreSQL, uthibitishaji wa M-Pesa au huduma ya kutuma SMS/ujumbe iliyounganishwa. Usitumie taarifa halisi za wapangaji hadi uhifadhi salama na ruhusa za ufikiaji ziongezwe.
+Dashibodi inatumia API na inahitaji PostgreSQL, migrations, secrets na SMTP ziwe tayari. Kurekodi malipo ni ingizo la mwenye nyumba tu—hakuna uthibitishaji wa moja kwa moja wa M-Pesa, Mixx by Yas, Airtel Money au benki. WhatsApp hufunguka kupitia kiungo cha `wa.me`; hakuna SMS wala API ya ujumbe iliyounganishwa. Kabla ya uzalishaji, weka secrets kwenye secret manager, weka rate limiting kwa endpoints za umma, na kagua sera za nenosiri na ulinzi wa taarifa za mpangaji.

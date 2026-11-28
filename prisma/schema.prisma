@@ -1,0 +1,164 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum RoomStatus {
+  VACANT
+  OCCUPIED
+  MAINTENANCE
+}
+
+enum LeaseStatus {
+  ACTIVE
+  ENDED
+}
+
+enum PaymentMethod {
+  MPESA
+  MIXX_BY_YAS
+  AIRTEL_MONEY
+  BANK
+  CASH
+}
+
+enum UserRole {
+  ADMIN
+  LANDLORD
+  TENANT
+}
+
+model User {
+  id                  String               @id @default(cuid())
+  name                String
+  email               String               @unique
+  passwordHash        String
+  role                UserRole             @default(LANDLORD)
+  sessionVersion      Int                  @default(0)
+  buildings           Building[]
+  tenants             Tenant[]             @relation("OwnedTenants")
+  tenantProfile       Tenant?              @relation("TenantAccount")
+  passwordResetTokens PasswordResetToken[]
+  invitations         TenantInvitation[]
+  createdAt           DateTime             @default(now())
+  updatedAt           DateTime             @updatedAt
+}
+
+model Building {
+  id        String   @id @default(cuid())
+  ownerId   String
+  name      String
+  location  String
+  rent      Int
+  owner     User     @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  rooms     Room[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([ownerId])
+}
+
+model Room {
+  id          String             @id @default(cuid())
+  buildingId  String
+  number      String
+  rent        Int
+  status      RoomStatus         @default(VACANT)
+  building    Building           @relation(fields: [buildingId], references: [id], onDelete: Cascade)
+  leases      Lease[]
+  invitations TenantInvitation[]
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  @@unique([buildingId, number])
+  @@index([buildingId, status])
+}
+
+model Tenant {
+  id                      String   @id @default(cuid())
+  ownerId                 String
+  name                    String
+  phone                   String
+  email                   String?
+  identityNumberEncrypted String?
+  guarantorName           String
+  guarantorPhone          String
+  emergencyContactName    String
+  emergencyContactPhone   String
+  owner                   User     @relation("OwnedTenants", fields: [ownerId], references: [id], onDelete: Cascade)
+  userId                  String?  @unique
+  user                    User?    @relation("TenantAccount", fields: [userId], references: [id], onDelete: SetNull)
+  leases                  Lease[]
+  createdAt               DateTime @default(now())
+  updatedAt               DateTime @updatedAt
+
+  @@index([ownerId, name])
+}
+
+model Lease {
+  id          String      @id @default(cuid())
+  tenantId    String
+  roomId      String
+  startDate   DateTime    @db.Date
+  endDate     DateTime    @db.Date
+  monthlyRent Int
+  status      LeaseStatus @default(ACTIVE)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  room        Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
+  payments    Payment[]
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([tenantId, status])
+  @@index([roomId, status])
+}
+
+model Payment {
+  id        String        @id @default(cuid())
+  leaseId   String
+  period    DateTime      @db.Date
+  amount    Int
+  method    PaymentMethod
+  reference String?
+  paidAt    DateTime
+  lease     Lease         @relation(fields: [leaseId], references: [id], onDelete: Restrict)
+  createdAt DateTime      @default(now())
+
+  @@unique([leaseId, period])
+  @@index([period])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+}
+
+model TenantInvitation {
+  id          String    @id @default(cuid())
+  ownerId     String
+  roomId      String
+  email       String
+  tokenHash   String    @unique
+  startDate   DateTime  @db.Date
+  endDate     DateTime  @db.Date
+  monthlyRent Int
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  owner       User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  room        Room      @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now())
+
+  @@index([ownerId, createdAt])
+  @@index([roomId, expiresAt])
+}

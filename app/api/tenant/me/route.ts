@@ -1,0 +1,40 @@
+import { NextResponse } from "next/server";
+import { UserRole } from "@prisma/client";
+import { getAuthenticatedUserId } from "@/lib/api-auth";
+import { decryptSensitiveValue } from "@/lib/encryption";
+import { prisma } from "@/lib/prisma";
+
+export async function GET() {
+  const tenantUserId = await getAuthenticatedUserId(UserRole.TENANT);
+  if (!tenantUserId) return NextResponse.json({ error: "Huna ruhusa ya kuona taarifa hizi." }, { status: 403 });
+
+  const tenant = await prisma.tenant.findUnique({
+    where: { userId: tenantUserId },
+    include: {
+      owner: { select: { name: true, email: true } },
+      leases: {
+        where: { status: "ACTIVE" },
+        include: {
+          room: {
+            include: { building: { select: { name: true, location: true } } },
+          },
+          payments: { orderBy: { period: "desc" }, take: 12 },
+        },
+      },
+    },
+  });
+  if (!tenant) return NextResponse.json({ error: "Wasifu wa mpangaji haujapatikana." }, { status: 404 });
+
+  try {
+    const { identityNumberEncrypted, ...profile } = tenant;
+    return NextResponse.json({
+      tenant: {
+        ...profile,
+        identityNumber: identityNumberEncrypted ? decryptSensitiveValue(identityNumberEncrypted) : null,
+      },
+    });
+  } catch (error) {
+    console.error("Failed to decrypt tenant's own identity number:", error);
+    return NextResponse.json({ error: "Imeshindikana kusoma taarifa ya kitambulisho." }, { status: 500 });
+  }
+}
