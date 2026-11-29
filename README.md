@@ -23,7 +23,7 @@ Fungua `http://localhost:3000`; utaelekezwa kwenye dashboard au ukurasa wa kuing
    ```
 
    `NIDA_ENCRYPTION_KEY` lazima iwe base64 ya byte 32; usiweke thamani halisi kwenye Git.
-3. Weka mipangilio ya SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) kwa barua pepe za kurejesha nenosiri na mialiko ya wapangaji. Tumia credentials za provider wako na usiziweke kwenye Git.
+3. Weka mipangilio ya SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`) kwa barua pepe za kurejesha nenosiri, mialiko ya wapangaji na ujumbe wa msaada. Weka `SUPPORT_EMAIL` kuwa anwani rasmi ya timu ya msaada. Tumia credentials za provider wako na usiziweke kwenye Git.
 4. Tengeneza Prisma Client kisha tumia migrations:
 
    ```bash
@@ -52,7 +52,7 @@ API za majengo, wapangaji na malipo zinahitaji session na ruhusa inayolingana. R
 
 - Dashibodi ya LANDLORD iliyolindwa, inayopakia majengo, vyumba, wapangaji na malipo kutoka API; inaweza kuunda mwaliko wa mpangaji kwa email.
 - Dashibodi ya ADMIN yenye takwimu za mfumo, na ukurasa wa TENANT wa akaunti iliyounganishwa na mwaliko.
-- Kurasa za kuingia, kujisajili, wasifu, kusahau/kubadilisha nenosiri, na kukubali mwaliko. Menyu ya avatar ina Profile na Logout.
+- Kurasa za kuingia, kujisajili, wasifu, kusahau/kubadilisha nenosiri, na kukubali mwaliko. Menyu ya avatar ina Profile na Logout. Kiungo cha Wasiliana nasi kinafungua fomu ya msaada inayotuma ujumbe kwa `SUPPORT_EMAIL`.
 - Vikumbusho vinavyotokana na mikataba iliyohifadhiwa; ujumbe unaweza kunakiliwa au kutumwa kwa WhatsApp.
 
 ## Hali ya sasa na mipaka

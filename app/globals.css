@@ -189,7 +189,10 @@ td { height: 51px; padding: 7px 12px; border-top: 1px solid #f0f3f1; color: #516
 .tenant-form label { display: grid; gap: 7px; color: #53635c; font-size: 10px; font-weight: 600; }
 .form-section-label { padding-top: 3px; color: #73827c; font-size: 9px; font-weight: 700; letter-spacing: .4px; }
 .tenant-form input, .tenant-form select { width: 100%; height: 38px; padding: 0 11px; border: 1px solid #e3e9e5; border-radius: 7px; color: #374a43; background: white; font-size: 11px; }
+.tenant-form textarea { width: 100%; min-height: 120px; resize: vertical; padding: 11px; border: 1px solid #e3e9e5; border-radius: 7px; color: #374a43; background: white; font: inherit; font-size: 11px; }
 .tenant-form input::placeholder { color: #a8b1ac; }
+.support-error { margin: 0; color: #a64439; font-size: 11px; }
+.support-success { margin: 0; padding: 12px; border-radius: 7px; color: #276650; background: #eaf5ee; font-size: 12px; line-height: 1.5; }
 .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .form-note { padding: 9px 11px; border-radius: 6px; color: #88734e; background: #faf6ed; font-size: 9px; line-height: 1.5; }
 .payment-tenant { display: flex; align-items: center; gap: 10px; padding: 11px; border: 1px solid #e8eee9; border-radius: 8px; background: #fafcfb; }
@@ -243,11 +246,167 @@ td { height: 51px; padding: 7px 12px; border-top: 1px solid #f0f3f1; color: #516
 .profile-identity { display: flex; align-items: center; gap: 11px; padding: 16px 0; }
 .profile-identity > div { flex: 1; }.profile-identity > div strong, .profile-identity > div span { display: block; }.profile-identity > div strong { font-size: 12px; }.profile-identity > div span { margin-top: 4px; color: #929d98; font-size: 9px; }
 .profile-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.profile-payment-summary { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: stretch; gap: 10px; margin: 0 0 12px; }
+.profile-payment-summary > div { min-width: 0; padding: 11px; border: 1px solid #edf1ee; border-radius: 8px; background: #f9fbfa; }
+.profile-payment-summary span, .profile-payment-summary strong, .profile-payment-summary small { display: block; }
+.profile-payment-summary span { margin-bottom: 6px; color: #929d98; font-size: 10px; }
+.profile-payment-summary strong { color: #4d5f58; font-size: 12px; }
+.profile-payment-summary small { margin-top: 4px; color: #4c9b78; font-size: 11px; font-weight: 700; }
+.profile-payment-summary .button { align-self: center; white-space: nowrap; }
+.profile-payment-history { margin: 12px 0 14px; border: 1px solid #edf1ee; border-radius: 8px; overflow: hidden; }
+.profile-history-heading, .profile-payment-row { display: grid; align-items: center; }
+.profile-history-heading { grid-template-columns: 1fr auto; padding: 10px 12px; border-bottom: 1px solid #edf1ee; }
+.profile-history-heading strong { font-size: 12px; }.profile-history-heading small { color: #929d98; font-size: 10px; }
+.profile-payment-row { grid-template-columns: 1fr 1fr 1fr; gap: 8px; padding: 9px 12px; border-bottom: 1px solid #edf1ee; }
+.profile-payment-row:last-child { border-bottom: 0; }.profile-payment-row strong, .profile-payment-row small { display: block; }.profile-payment-row strong { font-size: 11px; }.profile-payment-row small { color: #929d98; font-size: 9px; }
+.profile-payment-history > p { padding: 12px; color: #929d98; font-size: 11px; }
 .profile-grid > div { min-height: 64px; padding: 10px; border: 1px solid #edf1ee; border-radius: 8px; }
 .profile-grid span, .profile-grid strong, .profile-grid small { display: block; }.profile-grid span { margin-bottom: 7px; color: #929d98; font-size: 8px; }.profile-grid strong { color: #4d5f58; font-size: 9px; }.profile-grid small { margin-top: 3px; color: #929d98; font-size: 8px; }
 
+/* Readable dashboard controls and type scale. */
+.sidebar-label { font-size: 11px; }
+.nav-item { min-height: 48px; font-size: 14px; }
+.nav-count { width: 24px; height: 24px; font-size: 12px; }
+.brand small { font-size: 10px; }
+.sidebar-help { padding: 19px 16px 16px; }
+.sidebar-help > strong, .profile-copy strong { font-size: 13px; }
+.sidebar-help p, .sidebar-help button, .profile-copy small { font-size: 12px; }
+.breadcrumb { font-size: 13px; }
+.today-date { font-size: 12px; }
+.topbar-actions { gap: 12px; }
+.preference-button { flex: 0 0 38px; width: 38px; height: 38px; }
+.language-picker { display: inline-flex; }
+.language-picker select { min-height: 38px; max-width: 130px; padding: 0 9px; border: 1px solid #e0e7e3; border-radius: 8px; color: #40514b; background: #fff; font-size: 12px; }
+.eyebrow { font-size: 11px; }
+.welcome-row p, .page-header p { font-size: 14px; line-height: 1.5; }
+.button { min-height: 42px; padding: 0 15px; font-size: 13px; }
+.welcome-row > .button { font-size: 13px; }
+.stat-heading { font-size: 10px; }
+.stat-foot, .rent-legend, .rent-total, .reminder-info small, .reminder-days { font-size: 12px; }
+.stat-value small { font-size: 12px; }
+.panel-heading h2, .building-card-head h2 { font-size: 18px; }
+.panel-heading p { font-size: 13px; }
+.text-link, .filter-tabs button { font-size: 13px; }
+.search-field input { font-size: 13px; }
+th { padding-top: 14px; padding-bottom: 14px; font-size: 11px; }
+td { padding-top: 14px; padding-bottom: 14px; font-size: 13px; }
+.tenant-cell strong, .room-name, .due-date { font-size: 13px; }
+.tenant-cell small, .table-subtext { font-size: 12px; }
+.status-pill { padding: 6px 9px; font-size: 11px; }
+.table-footer { min-height: 50px; font-size: 12px; }
+.tenant-form { gap: 16px; }
+.tenant-form label { gap: 9px; font-size: 13px; }
+.tenant-form input, .tenant-form select, .tenant-form textarea { min-height: 44px; padding-right: 12px; padding-left: 12px; font-size: 14px; }
+.tenant-form textarea { padding-top: 12px; }
+.form-section-label { font-size: 12px; }
+.form-note { padding: 12px 14px; font-size: 12px; line-height: 1.6; }
+.modal-card { padding: 27px; }
+.modal-heading h2 { font-size: 22px; }
+.account-dropdown a, .account-dropdown button { font-size: 14px; }
+.building-stats span, .room-status-summary, .room-box > strong, .profile-grid span, .profile-grid small { font-size: 11px; }
+.building-stats strong { font-size: 19px; }
+.room-status { padding: 5px 7px; font-size: 10px; }
+.room-box select { min-height: 36px; font-size: 12px; }
+.room-box { gap: 10px; padding: 12px; }
+.reminder-message { font-size: 12px; }
+.profile-grid strong { font-size: 12px; }
+
+html.dark { color-scheme: dark; background: #111a19; }
+html.dark body { color: #e5eeeb; background: #111a19; }
+html.dark .main-area { background: #111a19; }
+html.dark .topbar { border-color: #293a37; background: rgb(23 35 33 / 94%); }
+html.dark .breadcrumb, html.dark .today-date { color: #bac9c4; }
+html.dark .breadcrumb strong { color: #edf5f2; }
+html.dark .breadcrumb svg { color: #7d918a; }
+html.dark .dashboard-content, html.dark .dashboard-content h1, html.dark .dashboard-content h2 { color: #e5eeeb; }
+html.dark .dashboard-content p, html.dark .welcome-row p, html.dark .page-header p { color: #b0c0ba; }
+html.dark .stat-card, html.dark .panel, html.dark .modal-card, html.dark .account-dropdown,
+html.dark .admin-stat, html.dark .auth-card, html.dark .invite-summary {
+  color: #e5eeeb;
+  border-color: #324440;
+  background: #1c2a27;
+  box-shadow: 0 4px 18px rgb(0 0 0 / 18%);
+}
+html.dark .stat-heading, html.dark .stat-foot, html.dark .rent-legend, html.dark .rent-total,
+html.dark .reminder-info small, html.dark .table-subtext, html.dark .due-date,
+html.dark .building-stats span, html.dark .room-status-summary, html.dark .profile-grid span,
+html.dark .profile-grid small, html.dark .page-footer, html.dark .form-note {
+  color: #b5c5bf;
+}
+html.dark .panel-heading, html.dark .modal-heading, html.dark .table-footer { border-color: #344641; }
+html.dark .filter-tabs { border-color: #344641; }
+html.dark .filter-tabs button { color: #bdcbc6; }
+html.dark .filter-tabs button.filter-active { color: #b9f1dc; background: #24463b; }
+html.dark .table-scroll { border-color: #344641; }
+html.dark table { color: #e0eae5; }
+html.dark th { color: #b6c6bf; background: #22332f; }
+html.dark td { border-color: #2b3c37; }
+html.dark .tenant-cell strong, html.dark .tenant-link strong, html.dark .profile-grid strong,
+html.dark .room-status-summary strong, html.dark .breadcrumb strong { color: #e8f1ed; }
+html.dark .tenant-link, html.dark .icon-button, html.dark .notification-button { color: #c4d2cc; }
+html.dark .icon-button:hover, html.dark .notification-button:hover { background: #2b3c37; }
+html.dark .account-dropdown a, html.dark .account-dropdown button { color: #e1ebe6; background: #1c2a27; }
+html.dark .account-dropdown a:hover, html.dark .account-dropdown button:hover { background: #2b3d37; }
+html.dark .language-picker select, html.dark .tenant-form input, html.dark .tenant-form select,
+html.dark .tenant-form textarea, html.dark .search-field, html.dark .room-box select {
+  color: #edf5f1;
+  border-color: #455b54;
+  background-color: #17231f;
+}
+html.dark .tenant-form input::placeholder, html.dark .tenant-form textarea::placeholder { color: #9eafa8; }
+html.dark .tenant-form label { color: #d3dfd9; }
+html.dark .room-box, html.dark .profile-grid > div, html.dark .profile-payment-summary > div, html.dark .profile-payment-history, html.dark .profile-history-heading, html.dark .profile-payment-row, html.dark .message-card,
+html.dark .payment-tenant, html.dark .tenant-cell, html.dark .building-card-head { border-color: #344641; }
+html.dark .message-card, html.dark .payment-tenant, html.dark .profile-payment-summary > div { background: #22312d; }
+html.dark .overdue-card { border-color: #604338; background: #35251f; }
+html.dark .empty-row { color: #b5c5bf; }
+html.dark .auth-page { background: #111a19; }
+html.dark .auth-brand, html.dark .auth-card h1, html.dark .invite-summary strong { color: #e8f1ed; }
+html.dark .auth-description, html.dark .auth-switch { color: #b7c7c0; }
+html.dark .auth-form label { color: #d3dfd9; }
+html.dark .auth-form input { color: #edf5f1; border-color: #455b54; background: #17231f; }
+html.dark .auth-form small, html.dark .admin-stat span, html.dark .admin-stat small { color: #bac9c4; }
+html.dark .admin-header h1, html.dark .admin-stat strong { color: #e8f1ed; }
+html.dark .invite-summary { color: #bdcbc6; }
+html.dark .donut-chart::before { background: #1c2a27; }
+html.dark .rent-total, html.dark .profile-identity { border-color: #344641; }
+
+.month-filter { display: inline-flex; min-height: 40px; align-items: center; gap: 8px; padding: 0 10px; border: 1px solid #dfe7e2; border-radius: 8px; color: #64746d; background: #fff; }
+.month-filter input { min-width: 132px; border: 0; outline: 0; color: #344840; background: transparent; font: inherit; font-size: 13px; }
+.payment-page-actions { display: flex; align-items: center; gap: 10px; }
+.tenant-payment-progress { display: grid; min-width: 95px; gap: 5px; }
+.tenant-payment-progress strong { font-size: 12px; }
+.tenant-payment-progress > span { display: block; height: 6px; overflow: hidden; border-radius: 5px; background: #e8efeb; }
+.tenant-payment-progress i { display: block; height: 100%; border-radius: inherit; background: #4c9b78; }
+.term-payment-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; padding-top: 12px; }
+.term-payment-summary span { display: flex; justify-content: space-between; gap: 8px; color: #7b8883; font-size: 12px; }
+.term-payment-summary strong { color: #354741; white-space: nowrap; }
+html.dark .month-filter { border-color: #455b54; color: #c4d2cc; background: #17231f; }
+html.dark .month-filter input { color: #edf5f1; }
+html.dark .tenant-payment-progress > span { background: #344641; }
+html.dark .term-payment-summary span { color: #b5c5bf; }
+html.dark .term-payment-summary strong { color: #e5eeeb; }
+
+@media (max-width: 760px) {
+  .language-picker select { width: 48px; padding: 0 3px; font-size: 11px; }
+  .topbar-actions { gap: 5px; }
+  .preference-button { width: 34px; flex-basis: 34px; }
+  .sidebar-label { font-size: 10px; }
+  .nav-item { min-height: 48px; font-size: 14px; }
+  .welcome-row > .button { min-height: 40px; padding: 0 12px; font-size: 12px; }
+  .stat-heading { font-size: 9px; }
+  .stat-foot { font-size: 10px; }
+  th, td { padding-top: 12px; padding-bottom: 12px; }
+  .tenant-form label { font-size: 13px; }
+  .payment-page-actions { align-items: stretch; flex-wrap: wrap; }
+  .month-filter { min-height: 40px; }
+  .month-filter input { min-width: 112px; }
+  .term-payment-summary { grid-template-columns: 1fr; }
+  .tenant-payment-progress { min-width: 75px; }
+}
+
 @media (max-width: 1120px) { .building-grid { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .page-header { align-items: flex-start; flex-direction: column; } .building-grid, .reminder-columns, .payment-stats { grid-template-columns: 1fr; } .room-grid { grid-template-columns: repeat(2, 1fr); } .profile-grid { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .page-header { align-items: flex-start; flex-direction: column; } .building-grid, .reminder-columns, .payment-stats { grid-template-columns: 1fr; } .room-grid { grid-template-columns: repeat(2, 1fr); } .profile-grid { grid-template-columns: 1fr; } .profile-payment-summary { grid-template-columns: 1fr; } .profile-payment-row { grid-template-columns: 1fr; } }
 @media (min-width: 1500px) { .dashboard-content { padding-right: 54px; padding-left: 54px; } .topbar { padding-right: 54px; padding-left: 54px; } }
 @media (max-width: 1120px) {
   .sidebar { width: 225px; padding-right: 14px; padding-left: 14px; }

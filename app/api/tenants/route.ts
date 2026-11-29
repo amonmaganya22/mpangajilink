@@ -38,8 +38,8 @@ export async function GET() {
       emergencyContactName: true,
       emergencyContactPhone: true,
       leases: {
-        where: { status: LeaseStatus.ACTIVE },
         include: { room: { include: { building: { select: { id: true, name: true } } } } },
+        orderBy: { startDate: "desc" },
       },
     },
     orderBy: { createdAt: "desc" },
