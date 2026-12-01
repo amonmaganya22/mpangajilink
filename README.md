@@ -33,14 +33,16 @@ Fungua `http://localhost:3000`; utaelekezwa kwenye dashboard au ukurasa wa kuing
 
    `npm run db:migrate -- --name <jina>` hutengeneza na kutumia migration mpya katika maendeleo ya ndani. Kwa production tumia `npm run db:deploy`.
 
+   Migration `20261130135600_restore_rent_columns` hurejesha columns za kodi za majengo na vyumba kwenye database zilizokuwa na schema drift. Kwa kuwa thamani za awali hazikuwepo kwenye database, kodi za vyumba zilizopo hujazwa `0`; kodi sahihi huwekwa wakati wa kumsajili mpangaji kwenye chumba.
+
 ## Akaunti, roles na API
 
 - `POST /api/auth/register` — sajili akaunti kwa jina, email na nenosiri lenye angalau herufi 12.
 - `/api/auth/[...nextauth]` — kuingia na session kupitia email/nenosiri.
 - `POST /api/auth/forgot-password` na `POST /api/auth/reset-password` — ombi na matumizi ya kiungo cha kubadilisha nenosiri. Jibu la ombi halithibitishi kama email imesajiliwa.
-- `GET` na `POST /api/buildings` — majengo na vyumba; vinapatikana kwa LANDLORD pekee.
+- `GET` na `POST /api/buildings`, `DELETE /api/buildings/:id` — majengo na vyumba; kufuta jengo huondoa pia vyumba, mikataba na miamala yake.
 - `GET` na `POST /api/tenants`, `GET /api/tenants/:id` — wapangaji na mikataba, vikiwa vimewekewa mipaka ya mmiliki.
-- `GET` na `POST /api/payments` — rekodi za kodi za kila mwezi, kwa LANDLORD.
+- `GET` na `POST /api/payments` — rekodi za kodi za kila mwezi na malipo ya awamu yanayoongeza kwenye malipo ya kipindi, kwa LANDLORD.
 - `/api/invitations` na `/api/invitations/accept` — LANDLORD hutuma mwaliko kwa email; mpangaji hujiunga kupitia kiungo cha mwaliko.
 - `GET /api/profile` — wasifu wa akaunti iliyoingia; `GET /api/admin/stats` — takwimu za ADMIN.
 
@@ -51,8 +53,10 @@ API za majengo, wapangaji na malipo zinahitaji session na ruhusa inayolingana. R
 ## Vilivyopo kwenye UI
 
 - Dashibodi ya LANDLORD iliyolindwa, inayopakia majengo, vyumba, wapangaji na malipo kutoka API; inaweza kuunda mwaliko wa mpangaji kwa email.
+- Loader hutumia nembo ya MpangajiLink; dashibodi hubaki wazi wakati API inajibu na huonyesha ujumbe pamoja na kitufe cha kujaribu tena ombi la kusoma likichelewa. Mabadiliko ya majengo, vyumba, wapangaji na malipo huhifadhiwa kupitia API na PostgreSQL; vikumbusho hutokana na mikataba na malipo yaliyohifadhiwa. Usajili wa jengo hauhitaji kodi; kodi huwekwa kwa mpangaji/chumba.
 - Dashibodi ya ADMIN yenye takwimu za mfumo, na ukurasa wa TENANT wa akaunti iliyounganishwa na mwaliko.
-- Kurasa za kuingia, kujisajili, wasifu, kusahau/kubadilisha nenosiri, na kukubali mwaliko. Menyu ya avatar ina Profile na Logout. Kiungo cha Wasiliana nasi kinafungua fomu ya msaada inayotuma ujumbe kwa `SUPPORT_EMAIL`.
+- Kurasa za kuingia, kujisajili, wasifu, kusahau/kubadilisha nenosiri, na kukubali mwaliko. Avatar ya juu hufungua popover ya akaunti yenye taarifa za mwenye nyumba, jengo linaloangaliwa, mipangilio, muonekano na kutoka. Kiungo cha Wasiliana nasi kinafungua fomu ya msaada inayotuma ujumbe kwa `SUPPORT_EMAIL`.
+- Dashibodi hutoa salamu kulingana na saa ya eneo la kivinjari, na sehemu za Wapangaji/Malipo huruhusu kurekodi malipo ya awamu kwa njia ya malipo, kumbukumbu ya muamala na tarehe.
 - Vikumbusho vinavyotokana na mikataba iliyohifadhiwa; ujumbe unaweza kunakiliwa au kutumwa kwa WhatsApp.
 
 ## Hali ya sasa na mipaka

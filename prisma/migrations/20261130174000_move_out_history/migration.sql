@@ -1,0 +1,5 @@
+ALTER TYPE "LeaseStatus" ADD VALUE 'MOVED_OUT';
+
+ALTER TABLE "Lease"
+ADD COLUMN "moveOutDate" DATE,
+ADD COLUMN "moveOutReason" TEXT;

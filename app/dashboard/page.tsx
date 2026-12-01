@@ -7,5 +7,5 @@ import { authOptions } from "@/lib/auth";
 export default async function DashboardPage() {
   const session = await getServerSession(authOptions);
   if (!session?.user.id || session.user.role !== UserRole.LANDLORD) redirect("/");
-  return <Dashboard ownerName={session.user.name || "Mwenye nyumba"} />;
+  return <Dashboard ownerEmail={session.user.email || ""} ownerName={session.user.name || "Mwenye nyumba"} />;
 }

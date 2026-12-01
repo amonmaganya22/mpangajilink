@@ -63,7 +63,7 @@ export async function POST(request: Request) {
 
       const roomClaim = await transaction.room.updateMany({
         where: { id: invitation.roomId, status: RoomStatus.VACANT },
-        data: { status: RoomStatus.OCCUPIED },
+        data: { status: RoomStatus.OCCUPIED, rent: invitation.monthlyRent },
       });
       if (roomClaim.count !== 1) {
         throw new InvitationError(409, "Chumba hiki kimechukuliwa tayari.");

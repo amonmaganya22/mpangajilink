@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { LeaseStatus, PaymentMethod, Prisma } from "@prisma/client";
+import { LeaseStatus, PaymentMethod } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -69,61 +69,86 @@ export async function POST(request: Request) {
 
   const { leaseId, method, reference, paidAt, period: billingPeriod, monthsPaid: requestedMonths, amountPaid } = parsed.data;
   const [billingYear, billingMonth] = billingPeriod?.split("-").map(Number) ?? [];
-  const startPeriod = billingPeriod && billingYear && billingMonth
+  const requestedStartPeriod = billingPeriod && billingYear && billingMonth
     ? new Date(Date.UTC(billingYear, billingMonth - 1, 1))
-    : new Date(Date.UTC(paidAt.getUTCFullYear(), paidAt.getUTCMonth(), 1));
+    : null;
 
   try {
-    const lease = await prisma.lease.findFirst({
-      where: {
-        id: leaseId,
-        status: LeaseStatus.ACTIVE,
-        tenant: { ownerId },
-      },
-      select: { id: true, monthlyRent: true, startDate: true, endDate: true },
-    });
-    if (!lease) {
-      return NextResponse.json({ error: "Mkataba haupatikani kwenye akaunti yako." }, { status: 404 });
-    }
+    const result = await prisma.$transaction(async (transaction) => {
+      const lease = await transaction.lease.findFirst({
+        where: {
+          id: leaseId,
+          status: LeaseStatus.ACTIVE,
+          tenant: { ownerId },
+        },
+        include: { payments: { select: { period: true, amount: true } } },
+      });
+      if (!lease) {
+        return { error: "Mkataba haupatikani kwenye akaunti yako.", status: 404 as const };
+      }
 
-    const leaseMonthCount = monthsInLease(lease.startDate, lease.endDate);
-    const calculatedMonths = amountPaid ? Math.floor(amountPaid / lease.monthlyRent) : 1;
-    const monthsPaid = Math.min(leaseMonthCount, requestedMonths ?? calculatedMonths);
-    if (monthsPaid < 1) {
-      return NextResponse.json({ error: "Kiasi kilicholipwa hakitoshi kodi ya mwezi mmoja." }, { status: 400 });
-    }
+      const leaseStartPeriod = new Date(Date.UTC(lease.startDate.getUTCFullYear(), lease.startDate.getUTCMonth(), 1));
+      const leaseEndPeriod = new Date(Date.UTC(lease.endDate.getUTCFullYear(), lease.endDate.getUTCMonth(), 1));
+      const startPeriod = requestedStartPeriod ?? leaseStartPeriod;
+      if (startPeriod < leaseStartPeriod || startPeriod > leaseEndPeriod) {
+        return { error: "Mwezi wa malipo lazima uwe ndani ya muda wa mkataba.", status: 400 as const };
+      }
 
-    const endPeriod = new Date(Date.UTC(startPeriod.getUTCFullYear(), startPeriod.getUTCMonth() + monthsPaid - 1, 1));
-    const leaseStartPeriod = new Date(Date.UTC(lease.startDate.getUTCFullYear(), lease.startDate.getUTCMonth(), 1));
-    const leaseEndPeriod = new Date(Date.UTC(lease.endDate.getUTCFullYear(), lease.endDate.getUTCMonth(), 1));
-    if (startPeriod < leaseStartPeriod || endPeriod > leaseEndPeriod) {
-      return NextResponse.json({ error: "Miezi ya malipo lazima iwe ndani ya muda wa mkataba." }, { status: 400 });
-    }
+      const submittedAmount = amountPaid ?? ((requestedMonths ?? 1) * lease.monthlyRent);
+      const existingPaidTotal = lease.payments.reduce((total, payment) => total + payment.amount, 0);
+      const leaseBalance = Math.max(0, lease.monthlyRent * monthsInLease(lease.startDate, lease.endDate) - existingPaidTotal);
+      if (submittedAmount > leaseBalance) {
+        return { error: "Kiasi kinazidi salio lote la kodi ya mkataba.", status: 400 as const };
+      }
 
-    const submittedAmount = amountPaid ?? (monthsPaid * lease.monthlyRent);
-    let remainingAmount = submittedAmount;
-    const payments = Array.from({ length: monthsPaid }, (_, index) => {
-      const period = new Date(Date.UTC(startPeriod.getUTCFullYear(), startPeriod.getUTCMonth() + index, 1));
-      const allocatedAmount = Math.min(lease.monthlyRent, remainingAmount);
-      remainingAmount = Math.max(0, remainingAmount - allocatedAmount);
+      let remainingAmount = submittedAmount;
+      const periodCount =
+        (leaseEndPeriod.getUTCFullYear() - startPeriod.getUTCFullYear()) * 12
+        + leaseEndPeriod.getUTCMonth() - startPeriod.getUTCMonth() + 1;
+      const maximumPeriods = Math.min(periodCount, requestedMonths ?? periodCount);
+      const scheduledPayments: { leaseId: string; period: Date; amount: number; method: PaymentMethod; reference: string | null; paidAt: Date }[] = [];
+
+      for (let index = 0; index < maximumPeriods && remainingAmount > 0; index += 1) {
+        const period = new Date(Date.UTC(startPeriod.getUTCFullYear(), startPeriod.getUTCMonth() + index, 1));
+        const alreadyPaid = lease.payments
+          .filter((payment) => periodForApi(payment.period) === periodForApi(period))
+          .reduce((total, payment) => total + payment.amount, 0);
+        const outstanding = Math.max(0, lease.monthlyRent - alreadyPaid);
+        const allocatedAmount = Math.min(outstanding, remainingAmount);
+        if (allocatedAmount > 0) {
+          scheduledPayments.push({
+            leaseId: lease.id,
+            period,
+            amount: allocatedAmount,
+            method,
+            reference: reference || null,
+            paidAt,
+          });
+          remainingAmount -= allocatedAmount;
+        }
+      }
+
+      if (remainingAmount > 0) {
+        return { error: "Kiasi kinazidi salio la kodi lililobaki kuanzia mwezi uliochaguliwa.", status: 400 as const };
+      }
+      if (scheduledPayments.length === 0) {
+        return { error: "Hakuna salio la kodi lililobaki katika kipindi kilichochaguliwa.", status: 409 as const };
+      }
+
+      await transaction.payment.createMany({ data: scheduledPayments });
       return {
-        leaseId: lease.id,
-        period,
-        amount: allocatedAmount,
-        method,
-        reference: reference || null,
-        paidAt,
+        payments: scheduledPayments,
+        monthsPaid: scheduledPayments.length,
+        startPeriod: periodForApi(scheduledPayments[0].period),
+        endPeriod: periodForApi(scheduledPayments[scheduledPayments.length - 1].period),
       };
-    }).filter((payment) => payment.amount > 0);
+    });
 
-    await prisma.payment.createMany({ data: payments, skipDuplicates: true });
-
-    return NextResponse.json({ payments, monthsPaid, startPeriod: periodForApi(startPeriod), endPeriod: periodForApi(payments.length ? payments[payments.length - 1].period : startPeriod) }, { status: 201 });
-  } catch (error) {
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      return NextResponse.json({ error: "Malipo ya kodi ya mwezi huo tayari yamerekodiwa." }, { status: 409 });
+    if ("error" in result) {
+      return NextResponse.json({ error: result.error }, { status: result.status });
     }
-
+    return NextResponse.json(result, { status: 201 });
+  } catch (error) {
     console.error("Failed to record payment:", error);
     return NextResponse.json({ error: "Imeshindikana kuhifadhi malipo." }, { status: 500 });
   }

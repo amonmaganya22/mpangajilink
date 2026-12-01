@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { LeaseStatus, RoomStatus } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
+import { apiErrorResponse } from "@/lib/api-error";
 import { encryptSensitiveValue } from "@/lib/encryption";
 import { prisma } from "@/lib/prisma";
 
@@ -21,35 +22,49 @@ const tenantSchema = z.object({
 });
 
 export async function GET() {
-  const ownerId = await getAuthenticatedUserId();
+  let ownerId: string | null;
+  try {
+    ownerId = await getAuthenticatedUserId();
+  } catch (error) {
+    return apiErrorResponse(error, "GET /api/tenants authentication failed");
+  }
   if (!ownerId) {
     return NextResponse.json({ error: "Ingia kwanza ili kuona wapangaji." }, { status: 401 });
   }
 
-  const tenants = await prisma.tenant.findMany({
-    where: { ownerId },
-    select: {
-      id: true,
-      name: true,
-      phone: true,
-      email: true,
-      guarantorName: true,
-      guarantorPhone: true,
-      emergencyContactName: true,
-      emergencyContactPhone: true,
-      leases: {
-        include: { room: { include: { building: { select: { id: true, name: true } } } } },
-        orderBy: { startDate: "desc" },
+  try {
+    const tenants = await prisma.tenant.findMany({
+      where: { ownerId },
+      select: {
+        id: true,
+        name: true,
+        phone: true,
+        email: true,
+        guarantorName: true,
+        guarantorPhone: true,
+        emergencyContactName: true,
+        emergencyContactPhone: true,
+        leases: {
+          include: { room: { include: { building: { select: { id: true, name: true } } } } },
+          orderBy: { startDate: "desc" },
+        },
       },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+      orderBy: { createdAt: "desc" },
+    });
 
-  return NextResponse.json({ tenants });
+    return NextResponse.json({ tenants });
+  } catch (error) {
+    return apiErrorResponse(error, "GET /api/tenants failed");
+  }
 }
 
 export async function POST(request: Request) {
-  const ownerId = await getAuthenticatedUserId();
+  let ownerId: string | null;
+  try {
+    ownerId = await getAuthenticatedUserId();
+  } catch (error) {
+    return apiErrorResponse(error, "POST /api/tenants authentication failed");
+  }
   if (!ownerId) {
     return NextResponse.json({ error: "Ingia kwanza ili kuongeza mpangaji." }, { status: 401 });
   }
@@ -94,7 +109,7 @@ export async function POST(request: Request) {
 
       const roomUpdate = await transaction.room.updateMany({
         where: { id: room.id, status: RoomStatus.VACANT },
-        data: { status: RoomStatus.OCCUPIED },
+        data: { status: RoomStatus.OCCUPIED, rent: data.monthlyRent },
       });
       if (roomUpdate.count !== 1) {
         return { error: "Chumba hakipo wazi kwa sasa." as const, status: 409 };
@@ -120,7 +135,23 @@ export async function POST(request: Request) {
             },
           },
         },
-        select: { id: true, name: true, phone: true, email: true },
+        select: {
+          id: true,
+          name: true,
+          phone: true,
+          email: true,
+          guarantorName: true,
+          guarantorPhone: true,
+          emergencyContactName: true,
+          emergencyContactPhone: true,
+          leases: {
+            include: {
+              room: {
+                include: { building: { select: { id: true, name: true } } },
+              },
+            },
+          },
+        },
       });
 
       return { tenant: createdTenant };
@@ -131,7 +162,6 @@ export async function POST(request: Request) {
     }
     return NextResponse.json({ tenant: tenant.tenant }, { status: 201 });
   } catch (error) {
-    console.error("Failed to create tenant:", error);
-    return NextResponse.json({ error: "Imeshindikana kuhifadhi mpangaji." }, { status: 500 });
+    return apiErrorResponse(error, "POST /api/tenants failed");
   }
 }

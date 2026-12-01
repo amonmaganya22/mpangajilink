@@ -1,12 +1,15 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { signOut } from "next-auth/react";
 import { AppLocale, useUiPreferences } from "@/app/providers";
 
 type PaymentStatus = "Imelipwa" | "Inadaiwa" | "Inakaribia";
 type ViewName = "Muhtasari" | "Majengo" | "Wapangaji" | "Malipo" | "Ukumbusho";
+type TenantListView = "current" | "former";
+type RoomFilter = "Vyote" | "Wazi" | "Kina Mpangaji";
 type RoomStatus = "Wazi" | "Kina Mpangaji" | "Matengenezo";
+type ToastStatus = "success" | "error" | "notice";
 type Room = { id?: string; number: string; status: RoomStatus; rent: number };
 type Building = { id: string | number; name: string; location: string; rent: number; rooms: Room[] };
 type Transaction = { id: string | number; leaseId?: string; period: string; tenantName: string; room: string; amount: number; method: string; reference: string; paidAt: string; date: string; status: "Imelipwa" | "Inadaiwa" };
@@ -23,6 +26,7 @@ type Tenant = {
   expectedTotal: number;
   paidTotal: number;
   balance: number;
+  balanceToDate: number;
   paidPercent: number;
   monthlyPaid: number;
   paidMonths: number;
@@ -30,6 +34,10 @@ type Tenant = {
   leaseActive: boolean;
   leaseCoversPeriod: boolean;
   leaseHasStarted: boolean;
+  leaseStatus: "ACTIVE" | "ENDED" | "MOVED_OUT";
+  movedOut: boolean;
+  moveOutDate?: string;
+  moveOutReason?: string;
   due: string;
   status: PaymentStatus;
   color: string;
@@ -68,7 +76,9 @@ type ApiTenant = {
     startDate: string;
     endDate: string;
     monthlyRent: number;
-    status: "ACTIVE" | "ENDED";
+    status: "ACTIVE" | "ENDED" | "MOVED_OUT";
+    moveOutDate: string | null;
+    moveOutReason: string | null;
     room: { id: string; number: string; building: { id: string; name: string } };
   }[];
 };
@@ -84,6 +94,44 @@ type ApiPayment = {
   lease: { tenant: { name: string }; room: { number: string } };
 };
 type InviteRoom = { roomId: string; roomNumber: string; buildingName: string; rent: number };
+
+function DashboardSkeleton() {
+  const { t } = useUiPreferences();
+  return (
+    <div aria-label={t("Inapakia taarifa za dashibodi")} className="dashboard-skeleton" role="status">
+      <div className="skeleton-header"><span /><span /></div>
+      <div className="skeleton-stats">{[1, 2, 3, 4].map((item) => <span key={item} />)}</div>
+      <div className="skeleton-panel">
+        <span className="skeleton-title" />
+        {[1, 2, 3, 4, 5].map((item) => <span className="skeleton-row" key={item} />)}
+      </div>
+    </div>
+  );
+}
+
+function TablePagination({
+  page,
+  pageSize,
+  total,
+  onPageChange,
+  t,
+}: {
+  page: number;
+  pageSize: number;
+  total: number;
+  onPageChange: (page: number) => void;
+  t: (key: string) => string;
+}) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  if (pageCount <= 1) return null;
+  return (
+    <div className="table-pagination">
+      <button className="button button-quiet" disabled={page <= 0} onClick={() => onPageChange(page - 1)} type="button">{t("Iliyotangulia")}</button>
+      <span>{t("Ukurasa")} {page + 1} {t("kati ya")} {pageCount}</span>
+      <button className="button button-quiet" disabled={page + 1 >= pageCount} onClick={() => onPageChange(page + 1)} type="button">{t("Inayofuata")}</button>
+    </div>
+  );
+}
 
 function SupportModal({ ownerName, onClose }: { ownerName: string; onClose: () => void }) {
   const { t } = useUiPreferences();
@@ -148,12 +196,6 @@ const roomStatusFromApi: Record<ApiBuilding["rooms"][number]["status"], RoomStat
   MAINTENANCE: "Matengenezo",
 };
 
-const roomStatusToApi: Record<RoomStatus, ApiBuilding["rooms"][number]["status"]> = {
-  Wazi: "VACANT",
-  "Kina Mpangaji": "OCCUPIED",
-  Matengenezo: "MAINTENANCE",
-};
-
 const paymentMethodToApi: Record<string, string> = {
   "M-Pesa": "MPESA",
   "Mixx by Yas": "MIXX_BY_YAS",
@@ -163,10 +205,23 @@ const paymentMethodToApi: Record<string, string> = {
 };
 
 async function apiRequest<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
-    ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
-  });
+  let response: Response;
+  try {
+    const method = init?.method?.toUpperCase() ?? "GET";
+    response = await fetch(url, {
+      ...init,
+      signal: init?.signal ?? (method === "GET" ? AbortSignal.timeout(10000) : undefined),
+      headers: { "Content-Type": "application/json", ...init?.headers },
+    });
+  } catch (error) {
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
+      throw new Error("Ombi limechelewa kujibu. Jaribu tena baada ya muda mfupi.");
+    }
+    if (error instanceof TypeError) {
+      throw new Error("Imeshindikana kuwasiliana na seva. Kagua muunganisho wako kisha ujaribu tena.");
+    }
+    throw error;
+  }
   const result = await response.json().catch(() => ({}));
   if (!response.ok) {
     throw new Error(result.error || "Ombi halikufanikiwa. Jaribu tena.");
@@ -212,6 +267,12 @@ function paidMonthsLabel(tenant: Tenant, t: (key: string) => string) {
   return `${t("Amelipa mwezi")} ${tenant.paidMonths} ${t("kati ya")} ${tenant.leaseMonths}`;
 }
 
+function greetingKeyForHour(hour: number) {
+  if (hour < 12) return "Habari za asubuhi,";
+  if (hour < 17) return "Habari za mchana,";
+  return "Habari za jioni,";
+}
+
 function monthsInLease(startDate: string, endDate: string) {
   const start = new Date(startDate);
   const end = new Date(endDate);
@@ -227,7 +288,7 @@ function monthsInLease(startDate: string, endDate: string) {
   return Math.max(1, months);
 }
 
-function mapTenant(tenant: ApiTenant, payments: Transaction[], selectedPeriod: string): Tenant | null {
+function mapTenant(tenant: ApiTenant, paymentsByLease: ReadonlyMap<string, Transaction[]>, selectedPeriod: string): Tenant | null {
   const matchingLease = tenant.leases.find((candidate) => {
     const startPeriod = periodForDate(candidate.startDate);
     const endPeriod = periodForDate(candidate.endDate);
@@ -241,7 +302,7 @@ function mapTenant(tenant: ApiTenant, payments: Transaction[], selectedPeriod: s
   const nameParts = tenant.name.trim().split(/\s+/);
   const initials = nameParts.slice(0, 2).map((part) => part[0] ?? "").join("").toLocaleUpperCase("sw");
   const endDate = new Date(lease.endDate);
-  const leasePayments = payments.filter((payment) => payment.leaseId === lease.id);
+  const leasePayments = paymentsByLease.get(lease.id) ?? [];
   const expectedTotal = lease.monthlyRent * monthsInLease(lease.startDate, lease.endDate);
   const paidTotal = leasePayments.reduce((total, payment) => total + payment.amount, 0);
   const monthlyPaid = leaseCoversPeriod
@@ -251,6 +312,18 @@ function mapTenant(tenant: ApiTenant, payments: Transaction[], selectedPeriod: s
     : 0;
   const balance = Math.max(0, expectedTotal - paidTotal);
   const leaseMonths = monthsInLease(lease.startDate, lease.endDate);
+  const dueThroughPeriod = selectedPeriod < leaseStartPeriod
+    ? 0
+    : Math.min(leaseMonths, (() => {
+      const lastDuePeriod = selectedPeriod > leaseEndPeriod ? leaseEndPeriod : selectedPeriod;
+      const [dueYear, dueMonth] = lastDuePeriod.split("-").map(Number);
+      return (dueYear - Number(leaseStartPeriod.slice(0, 4))) * 12
+        + dueMonth - Number(leaseStartPeriod.slice(5, 7)) + 1;
+    })());
+  const paidThroughPeriod = leasePayments
+    .filter((payment) => payment.period >= leaseStartPeriod && payment.period <= selectedPeriod)
+    .reduce((total, payment) => total + payment.amount, 0);
+  const balanceToDate = Math.max(0, lease.monthlyRent * dueThroughPeriod - paidThroughPeriod);
   const paidMonths = Math.min(leaseMonths, Math.floor(paidTotal / lease.monthlyRent));
   const paidPercent = expectedTotal > 0 ? Math.min(100, (paidTotal / expectedTotal) * 100) : 0;
   const selectedMonthStart = new Date(`${selectedPeriod}-01T00:00:00Z`);
@@ -282,6 +355,7 @@ function mapTenant(tenant: ApiTenant, payments: Transaction[], selectedPeriod: s
     expectedTotal,
     paidTotal,
     balance,
+    balanceToDate,
     paidPercent,
     paidMonths,
     leaseMonths,
@@ -289,6 +363,10 @@ function mapTenant(tenant: ApiTenant, payments: Transaction[], selectedPeriod: s
     leaseActive: lease.status === "ACTIVE" && leaseCoversPeriod,
     leaseCoversPeriod,
     leaseHasStarted,
+    leaseStatus: lease.status,
+    movedOut: lease.status === "MOVED_OUT",
+    moveOutDate: lease.moveOutDate?.slice(0, 10),
+    moveOutReason: lease.moveOutReason ?? undefined,
     leaseStart: lease.startDate.slice(0, 10),
     leaseEnd: lease.endDate.slice(0, 10),
     due: endDate.toLocaleDateString("sw-TZ", { day: "2-digit", month: "short", year: "numeric" }),
@@ -370,6 +448,15 @@ function Icon({
         <circle cx="19" cy="12" r="1" />
       </>
     ),
+    "more-vertical": (
+      <>
+        <circle cx="12" cy="5" r="1" />
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="12" cy="19" r="1" />
+      </>
+    ),
+    edit: <><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z" /></>,
+    trash: <><path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v6m6-6v6" /></>,
     calendar: (
       <>
         <rect x="3" y="5" width="18" height="16" rx="2" />
@@ -503,24 +590,18 @@ function Modal({
 
 function PaymentModal({
   tenant,
-  billingPeriod,
   onClose,
   onSubmit,
 }: {
   tenant: Tenant;
-  billingPeriod: string;
   onClose: () => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const { t } = useUiPreferences();
-  const [monthsPaid, setMonthsPaid] = useState(1);
-  const [lumpAmount, setLumpAmount] = useState(tenant.rent);
-
-  function updateLumpAmount(value: string) {
-    const amount = Number(value);
-    setLumpAmount(Number.isFinite(amount) ? amount : 0);
-    setMonthsPaid(amount > 0 ? Math.max(1, Math.floor(amount / tenant.rent)) : 1);
-  }
+  const defaultAmount = tenant.monthlyPaid > 0 && tenant.monthlyPaid < tenant.rent
+    ? tenant.rent - tenant.monthlyPaid
+    : tenant.rent;
+  const [amount, setAmount] = useState(String(Math.min(defaultAmount, tenant.balance)));
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -544,7 +625,7 @@ function PaymentModal({
           <div className="payment-tenant">
             <span className="avatar avatar-mint">{tenant.initials}</span>
             <span><strong>{tenant.name}</strong><small>Chumba {tenant.room} · {tenant.building}</small></span>
-            <strong className="payment-amount">{formatCurrency(tenant.rent)}</strong>
+            <strong className="payment-amount">Salio {formatCurrency(tenant.balance)}</strong>
           </div>
           <label>
             {t("Njia ya malipo")}
@@ -561,30 +642,16 @@ function PaymentModal({
             Namba ya muamala (si lazima)
             <input name="paymentReference" placeholder="Mf. QXY123ABC" />
           </label>
-          <div className="form-row">
-            <label>
-              {t("Mwezi wa kuanzia")}
-              <input defaultValue={billingPeriod} name="billingPeriod" required type="month" />
-            </label>
-            <label>
-              {t("Idadi ya Miezi")}
-              <input max="120" min="1" name="monthsPaid" onChange={(event) => {
-                const months = Math.max(1, Number(event.target.value) || 1);
-                setMonthsPaid(months);
-                setLumpAmount(months * tenant.rent);
-              }} required type="number" value={monthsPaid} />
-            </label>
-          </div>
           <label>
-            {t("Kiasi cha mkupuo (TZS)")}
-            <input min={tenant.rent} name="amountPaid" onChange={(event) => updateLumpAmount(event.target.value)} required type="number" value={lumpAmount} />
+            {t("Kiasi cha malipo (TZS)")}
+            <input className="payment-amount-input" max={tenant.balance} min="1" name="amountPaid" onChange={(event) => setAmount(event.target.value)} required type="number" value={amount} />
           </label>
           <label>
             {t("Tarehe ya malipo")}
             <input defaultValue={new Date().toISOString().slice(0, 10)} name="paymentDate" required type="date" />
           </label>
           <div className="form-note">
-            Malipo yatahusishwa kwa miezi {monthsPaid} kuanzia mwezi uliochaguliwa, jumla TZS {new Intl.NumberFormat("en-TZ").format(monthsPaid * tenant.rent)}.
+            Salio la mkataba ni {formatCurrency(tenant.balance)}. Kiasi kitaanza kuhesabiwa kutoka mwezi wa kwanza ambao bado una salio na kusasisha hali ya malipo mara moja.
           </div>
           <div className="modal-actions">
             <button className="button button-quiet" onClick={onClose} type="button">
@@ -607,11 +674,84 @@ function BuildingModal({ onClose, onSubmit }: { onClose: () => void; onSubmit: (
       <section aria-labelledby="building-modal-title" aria-modal="true" className="modal-card" onMouseDown={(event) => event.stopPropagation()} role="dialog">
         <div className="modal-heading"><div><span className="eyebrow">{t("Majengo")}</span><h2 id="building-modal-title">{t("Ongeza Jengo Jipya")}</h2></div><button aria-label={t("Funga dirisha")} className="icon-button" onClick={onClose} type="button"><Icon name="close" /></button></div>
         <form className="tenant-form" onSubmit={onSubmit}>
-          <label>{t("Jina la jengo")}<input autoFocus name="name" placeholder="Mf. Umoja Heights" required /></label>
-          <label>Eneo la Dar es Salaam<input name="location" placeholder="Mf. Tegeta, Dar es Salaam" required /></label>
-          <div className="form-row"><label>Idadi ya vyumba<input min="1" max="200" name="roomCount" required type="number" defaultValue="4" /></label><label>Kodi ya msingi (TZS)<input min="1" name="rent" required type="number" placeholder="450000" /></label></div>
-          <div className="form-note">Vyumba vitaundwa kiotomatiki kwa msimbo wa jengo, kwa mfano A-01, A-02, A-03.</div>
+          <label>{t("Jina la jengo")}<input autoFocus name="name" placeholder="Umoja Heights" required /></label>
+          <label>{t("Eneo la Dar es Salaam")}<input name="location" placeholder="Tegeta, Dar es Salaam" required /></label>
+          <label>{t("Idadi ya vyumba")}<input min="1" max="200" name="roomCount" required type="number" defaultValue="4" /></label>
+          <div className="form-note">{t("Kodi itawekwa wakati wa kumsajili mpangaji kwenye chumba. Vyumba vitaundwa kiotomatiki kwa msimbo wa jengo, kwa mfano A-01, A-02, A-03.")}</div>
           <div className="modal-actions"><button className="button button-quiet" onClick={onClose} type="button">{t("Ghairi")}</button><button className="button button-primary" type="submit"><Icon name="plus" size={17} /> {t("Ongeza Jengo Jipya")}</button></div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function EditBuildingModal({
+  building,
+  onClose,
+  onSubmit,
+  saving,
+}: {
+  building: Building;
+  onClose: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  saving: boolean;
+}) {
+  const { t } = useUiPreferences();
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section aria-labelledby="edit-building-title" aria-modal="true" className="modal-card" onMouseDown={(event) => event.stopPropagation()} role="dialog">
+        <div className="modal-heading">
+          <div><span className="eyebrow">{t("Majengo")}</span><h2 id="edit-building-title">{t("Hariri Jengo")}</h2></div>
+          <button aria-label={t("Funga dirisha")} className="icon-button" disabled={saving} onClick={onClose} type="button"><Icon name="close" /></button>
+        </div>
+        <form className="tenant-form" onSubmit={onSubmit}>
+          <label>{t("Jina la jengo")}<input autoFocus defaultValue={building.name} maxLength={120} name="name" required /></label>
+          <label>{t("Eneo la Dar es Salaam")}<input defaultValue={building.location} maxLength={200} name="location" required /></label>
+          <label>{t("Idadi ya vyumba")}<input defaultValue={building.rooms.length} min="1" max="200" name="roomCount" required type="number" /></label>
+          <p className="form-note">{t("Vyumba visivyo na wapangaji, mikataba au mialiko ndivyo pekee vinavyoweza kuondolewa.")}</p>
+          <div className="modal-actions">
+            <button className="button button-quiet" disabled={saving} onClick={onClose} type="button">{t("Ghairi")}</button>
+            <button className="button button-primary" disabled={saving} type="submit"><Icon name="check" size={17} /> {saving ? t("Inahifadhi...") : t("Hifadhi mabadiliko")}</button>
+          </div>
+        </form>
+      </section>
+    </div>
+  );
+}
+
+function MoveOutModal({
+  tenant,
+  onClose,
+  onSubmit,
+  saving,
+}: {
+  tenant: Tenant;
+  onClose: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  saving: boolean;
+}) {
+  const { t } = useUiPreferences();
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return (
+    <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+      <section aria-labelledby="move-out-title" aria-modal="true" className="modal-card" onMouseDown={(event) => event.stopPropagation()} role="dialog">
+        <div className="modal-heading">
+          <div><span className="eyebrow">{t("Wapangaji")}</span><h2 id="move-out-title">{t("Hamisha Mpangaji")}</h2></div>
+          <button aria-label={t("Funga dirisha")} className="icon-button" disabled={saving} onClick={onClose} type="button"><Icon name="close" /></button>
+        </div>
+        <form className="tenant-form" onSubmit={onSubmit}>
+          <div className="move-out-summary">
+            <strong>{tenant.name}</strong>
+            <span>{tenant.building} · {t("Chumba")} {tenant.room}</span>
+            <span>{t("Salio la malipo")}: <strong>{formatCurrency(tenant.balance)}</strong></span>
+          </div>
+          <label>{t("Tarehe ya kuhama")}<input defaultValue={today} min={tenant.leaseStart} name="moveOutDate" required type="date" /></label>
+          <label>{t("Sababu ya kuhama (si lazima)")}<textarea maxLength={1000} name="reason" rows={3} /></label>
+          <p className="form-note">{t("Mkataba na rekodi za malipo zitahifadhiwa kwenye historia; chumba kitawekwa wazi.")}</p>
+          <div className="modal-actions">
+            <button className="button button-quiet" disabled={saving} onClick={onClose} type="button">{t("Ghairi")}</button>
+            <button className="button button-primary" disabled={saving} type="submit">{saving ? t("Inahifadhi...") : t("Thibitisha kuhama")}</button>
+          </div>
         </form>
       </section>
     </div>
@@ -625,17 +765,18 @@ function TenantProfileModal({ tenant, transactions, onClose, onAddPayment }: { t
     <div className="modal-backdrop" onMouseDown={onClose}>
       <section aria-labelledby="tenant-profile-title" aria-modal="true" className="modal-card tenant-profile" onMouseDown={(event) => event.stopPropagation()} role="dialog">
         <div className="modal-heading"><div><span className="eyebrow">{t("Wasifu wa mpangaji")}</span><h2 id="tenant-profile-title">{tenant.name}</h2></div><button aria-label={t("Funga dirisha")} className="icon-button" onClick={onClose} type="button"><Icon name="close" /></button></div>
-        <div className="profile-identity"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><div><strong>{tenant.name}</strong><span>{tenant.room} · {tenant.building}</span></div><span className={`status-pill ${!tenant.leaseHasStarted ? "pill-soon" : tenant.status === "Imelipwa" ? "pill-paid" : tenant.status === "Inadaiwa" ? "pill-overdue" : "pill-soon"}`}><i />{!tenant.leaseHasStarted ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}` : tenant.status}</span></div>
+        <div className="profile-identity"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><div><strong>{tenant.name}</strong><span>{tenant.room} · {tenant.building}</span></div><span className={`status-pill ${tenant.movedOut ? "pill-moved-out" : !tenant.leaseHasStarted ? "pill-soon" : tenant.status === "Imelipwa" ? "pill-paid" : tenant.status === "Inadaiwa" ? "pill-overdue" : "pill-soon"}`}><i />{tenant.movedOut ? t("Amehama") : !tenant.leaseHasStarted ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}` : t(tenant.status)}</span></div>
         <div className="profile-payment-summary">
           <div><span>{t("Imelipwa jumla")}</span><strong>{formatCurrency(tenant.paidTotal)}</strong></div>
           <div><span>{t("Deni linalobaki")}</span><strong>{formatCurrency(tenant.balance)}</strong></div>
           <div><span>{t("Hali ya miezi")}</span><strong>{paidMonthsLabel(tenant, t)}</strong><small>{tenant.paidPercent.toFixed(1)}%</small></div>
-          <button className="button button-primary" onClick={() => onAddPayment(tenant)} type="button">+ {t("Ongeza Malipo")}</button>
+          {tenant.leaseActive && tenant.balance > 0 && <button className="button button-primary" onClick={() => onAddPayment(tenant)} type="button">+ {t("Ongeza Malipo")}</button>}
         </div>
         <div className="profile-grid">
           <div><span>{t("Simu")}</span><strong>{tenant.phone}</strong></div><div><span>{t("Barua pepe")}</span><strong>{tenant.email || "—"}</strong></div><div><span>{t("NIDA / namba ya kitambulisho")}</span><strong>{tenant.identityNumber || "—"}</strong></div><div><span>{t("Kodi kwa mwezi (TZS)")}</span><strong>{formatCurrency(tenant.rent)}</strong></div>
           <div><span>{t("Mdhamini")}</span><strong>{tenant.guarantorName || "—"}</strong><small>{tenant.guarantorPhone || ""}</small></div><div><span>{t("Mtu wa dharura")}</span><strong>{tenant.emergencyContactName || "—"}</strong><small>{tenant.emergencyContactPhone || ""}</small></div>
           <div><span>Kuanzia kodi</span><strong>{tenant.leaseStart || "—"}</strong></div><div><span>Kuisha kodi</span><strong>{tenant.leaseEnd || tenant.due}</strong></div>
+          {tenant.movedOut && <><div><span>{t("Tarehe ya kuhama")}</span><strong>{tenant.moveOutDate || "—"}</strong></div><div><span>{t("Sababu ya kuhama")}</span><strong>{tenant.moveOutReason || "—"}</strong></div></>}
         </div>
         <div className="profile-payment-history">
           <div className="profile-history-heading"><strong>{t("Historia ya malipo")}</strong><small>{tenantPayments.length} {t("miamala")}</small></div>
@@ -693,7 +834,7 @@ function TenantInviteModal({
               <label>Tarehe ya kuanza<input defaultValue={new Date().toISOString().slice(0, 10)} name="startDate" required type="date" /></label>
               <label>Tarehe ya kuisha<input name="endDate" required type="date" /></label>
             </div>
-            <label>Kodi kwa mwezi (TZS)<input defaultValue={room.rent} min="1" name="monthlyRent" required type="number" /></label>
+            <label>Kodi kwa mwezi (TZS)<input defaultValue={room.rent || ""} min="1" name="monthlyRent" required type="number" /></label>
             <div className="modal-actions"><button className="button button-quiet" onClick={onClose} type="button">{t("Ghairi")}</button><button className="button button-primary" type="submit">{t("Tuma mwaliko")}</button></div>
           </form>
         )}
@@ -702,7 +843,7 @@ function TenantInviteModal({
   );
 }
 
-export default function Dashboard({ ownerName }: { ownerName: string }) {
+export default function Dashboard({ ownerName, ownerEmail }: { ownerName: string; ownerEmail: string }) {
   const { locale, theme, setLocale, toggleTheme, t } = useUiPreferences();
   const [tenantRecords, setTenantRecords] = useState<ApiTenant[]>([]);
   const [buildings, setBuildings] = useState<Building[]>([]);
@@ -713,8 +854,18 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
   });
   const [activeView, setActiveView] = useState<ViewName>("Muhtasari");
   const [showBuildingModal, setShowBuildingModal] = useState(false);
+  const [buildingToEdit, setBuildingToEdit] = useState<Building | null>(null);
+  const [buildingToDelete, setBuildingToDelete] = useState<Building | null>(null);
+  const [deletingBuilding, setDeletingBuilding] = useState(false);
+  const [savingBuilding, setSavingBuilding] = useState(false);
+  const [openBuildingMenu, setOpenBuildingMenu] = useState<string | null>(null);
   const [selectedTenant, setSelectedTenant] = useState<Tenant | null>(null);
   const [activeFilter, setActiveFilter] = useState("Wote");
+  const [tenantListView, setTenantListView] = useState<TenantListView>("current");
+  const [dashboardTenantPage, setDashboardTenantPage] = useState(0);
+  const [tenantPage, setTenantPage] = useState(0);
+  const [formerTenantPage, setFormerTenantPage] = useState(0);
+  const [roomFilter, setRoomFilter] = useState<RoomFilter>("Vyote");
   const [search, setSearch] = useState("");
   const [showModal, setShowModal] = useState(false);
   const [paymentTenant, setPaymentTenant] = useState<Tenant | null>(null);
@@ -722,9 +873,28 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
   const [createdInvite, setCreatedInvite] = useState<{ url: string; emailSent: boolean } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const accountMenuRef = useRef<HTMLDivElement | null>(null);
+  const buildingMenuRef = useRef<HTMLDivElement | null>(null);
+  const [greetingKey, setGreetingKey] = useState("");
   const [showSupportModal, setShowSupportModal] = useState(false);
+  const [tenantToMoveOut, setTenantToMoveOut] = useState<Tenant | null>(null);
+  const [movingOut, setMovingOut] = useState(false);
   const [toast, setToast] = useState("");
+  const [toastStatus, setToastStatus] = useState<ToastStatus>("success");
+  const [dataLoadError, setDataLoadError] = useState("");
   const [loading, setLoading] = useState(true);
+  const dashboardHasLoaded = useRef(false);
+  const dashboardRequestId = useRef(0);
+  const toastTimer = useRef<number | null>(null);
+  function notify(message: string, status: ToastStatus = "success") {
+    setToast(message);
+    setToastStatus(status);
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(""), 3200);
+  }
+  useEffect(() => () => {
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+  }, []);
   const dateLocale: Record<AppLocale, string> = {
     sw: "sw-TZ", en: "en-TZ", fr: "fr-FR", ru: "ru-RU", zh: "zh-CN", it: "it-IT",
   };
@@ -742,13 +912,32 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
     .join("")
     .toLocaleUpperCase("sw");
 
-  async function refreshDashboard() {
+  async function refreshDashboard(): Promise<boolean> {
+    const requestId = ++dashboardRequestId.current;
+    if (!dashboardHasLoaded.current) setLoading(true);
     try {
-      const [buildingResult, tenantResult, paymentResult] = await Promise.all([
-        apiRequest<{ buildings: ApiBuilding[] }>("/api/buildings"),
-        apiRequest<{ tenants: ApiTenant[] }>("/api/tenants"),
-        apiRequest<{ payments: ApiPayment[] }>("/api/payments"),
-      ]);
+      let results: [
+        { buildings: ApiBuilding[] },
+        { tenants: ApiTenant[] },
+        { payments: ApiPayment[] },
+      ] | null = null;
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        try {
+          results = await Promise.all([
+            apiRequest<{ buildings: ApiBuilding[] }>("/api/buildings"),
+            apiRequest<{ tenants: ApiTenant[] }>("/api/tenants"),
+            apiRequest<{ payments: ApiPayment[] }>("/api/payments"),
+          ]);
+          break;
+        } catch (error) {
+          lastError = error;
+          if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 350 * (attempt + 1)));
+        }
+      }
+      if (!results) throw lastError instanceof Error ? lastError : new Error("Imeshindikana kupakia taarifa.");
+      if (requestId !== dashboardRequestId.current) return false;
+      const [buildingResult, tenantResult, paymentResult] = results;
       setBuildings(buildingResult.buildings.map(mapBuilding));
       setTenantRecords(tenantResult.tenants);
       setTransactions(paymentResult.payments.map((payment) => ({
@@ -764,10 +953,20 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
         date: new Date(payment.paidAt).toLocaleDateString("sw-TZ", { day: "2-digit", month: "short", year: "numeric" }),
         status: "Imelipwa",
       })));
+      setDataLoadError("");
+      dashboardHasLoaded.current = true;
+      return true;
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kupakia taarifa.");
+      if (requestId === dashboardRequestId.current) {
+        const message = error instanceof Error ? t(error.message) : t("Imeshindikana kupakia taarifa.");
+        setDataLoadError(`${t("Taarifa hazikuweza kupakiwa kutoka kwenye hifadhi.")} ${message}`);
+      }
+      return false;
     } finally {
-      setLoading(false);
+      if (requestId === dashboardRequestId.current) {
+        dashboardHasLoaded.current = true;
+        setLoading(false);
+      }
     }
   }
 
@@ -775,10 +974,62 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
     void refreshDashboard();
   }, []);
 
+  useEffect(() => {
+    const updateGreeting = () => setGreetingKey(greetingKeyForHour(new Date().getHours()));
+    updateGreeting();
+    const intervalId = window.setInterval(updateGreeting, 60_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !accountMenuRef.current?.contains(event.target)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setAccountMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [accountMenuOpen]);
+
+  useEffect(() => {
+    if (!openBuildingMenu) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (event.target instanceof Node && !buildingMenuRef.current?.contains(event.target)) {
+        setOpenBuildingMenu(null);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpenBuildingMenu(null);
+    };
+    document.addEventListener("pointerdown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [openBuildingMenu]);
+
   const tenants = useMemo(
-    () => tenantRecords
-      .map((tenant) => mapTenant(tenant, transactions, selectedPeriod))
-      .filter((tenant): tenant is Tenant => tenant !== null),
+    () => {
+      const paymentsByLease = new Map<string, Transaction[]>();
+      for (const payment of transactions) {
+        if (!payment.leaseId) continue;
+        const leasePayments = paymentsByLease.get(payment.leaseId) ?? [];
+        leasePayments.push(payment);
+        paymentsByLease.set(payment.leaseId, leasePayments);
+      }
+      return tenantRecords
+        .map((tenant) => mapTenant(tenant, paymentsByLease, selectedPeriod))
+        .filter((tenant): tenant is Tenant => tenant !== null);
+    },
     [tenantRecords, transactions, selectedPeriod],
   );
   const monthlyTransactions = useMemo(
@@ -795,22 +1046,25 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
     [transactions, previousPeriod],
   );
   const previousMonthCollected = previousMonthTransactions.reduce((total, transaction) => total + transaction.amount, 0);
-  const expectedPeriodRent = tenants.reduce((total, tenant) => total + (tenant.leaseCoversPeriod ? tenant.rent : 0), 0);
-  const collectedPeriodRent = monthlyTransactions.reduce((total, transaction) => total + transaction.amount, 0);
+  const expectedPeriodRent = tenants.reduce((total, tenant) => total + (tenant.leaseCoversPeriod && !tenant.movedOut ? tenant.rent : 0), 0);
+  const collectedPeriodRent = tenants.reduce((total, tenant) => (
+    total + (!tenant.movedOut && tenant.leaseCoversPeriod ? tenant.monthlyPaid : 0)
+  ), 0);
   const hasPreviousMonthData = previousMonthTransactions.length > 0 && previousMonthCollected > 0;
   const previousMonthChange = hasPreviousMonthData
     ? ((collectedPeriodRent - previousMonthCollected) / previousMonthCollected) * 100
     : null;
-  const expectedTermRent = tenants.reduce((total, tenant) => total + tenant.expectedTotal, 0);
-  const collectedTermRent = tenants.reduce((total, tenant) => total + tenant.paidTotal, 0);
+  const expectedTermRent = tenants.reduce((total, tenant) => total + (tenant.movedOut ? 0 : tenant.expectedTotal), 0);
+  const collectedTermRent = tenants.reduce((total, tenant) => total + (tenant.movedOut ? 0 : tenant.paidTotal), 0);
+  const activeTenants = useMemo(() => tenants.filter((tenant) => !tenant.movedOut), [tenants]);
 
   const visibleTenants = useMemo(() => {
     const query = search.trim().toLocaleLowerCase("sw");
-    return tenants.filter((tenant) => {
+    return activeTenants.filter((tenant) => {
       const matchesFilter =
         activeFilter === "Wote" ||
-        (activeFilter === "Wamelipa" && tenant.status === "Imelipwa") ||
-        (activeFilter === "Wanaodaiwa" && tenant.status === "Inadaiwa");
+        (activeFilter === "Waliolipa" && tenant.leaseCoversPeriod && tenant.leaseHasStarted && tenant.balanceToDate === 0) ||
+        (activeFilter === "Wanaodaiwa" && tenant.leaseCoversPeriod && tenant.leaseHasStarted && tenant.balanceToDate > 0);
       const matchesSearch =
         !query ||
         `${tenant.name} ${tenant.room} ${tenant.building} ${tenant.phone}`
@@ -818,7 +1072,30 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
           .includes(query);
       return matchesFilter && matchesSearch;
     });
-  }, [activeFilter, search, tenants]);
+  }, [activeFilter, activeTenants, search]);
+  const formerTenants = useMemo(() => tenants.filter((tenant) => tenant.movedOut), [tenants]);
+  const visibleFormerTenants = useMemo(() => {
+    const query = search.trim().toLocaleLowerCase("sw");
+    return formerTenants.filter((tenant) =>
+      `${tenant.name} ${tenant.room} ${tenant.building} ${tenant.phone}`.toLocaleLowerCase("sw").includes(query),
+    );
+  }, [formerTenants, search]);
+  const tenantListRows = tenantListView === "current" ? visibleTenants : visibleFormerTenants;
+  const tenantPageSize = 10;
+  const dashboardTenantPageSize = 5;
+  const paginatedDashboardTenants = visibleTenants.slice(
+    dashboardTenantPage * dashboardTenantPageSize,
+    (dashboardTenantPage + 1) * dashboardTenantPageSize,
+  );
+  const paginatedTenantRows = tenantListRows.slice(
+    (tenantListView === "current" ? tenantPage : formerTenantPage) * tenantPageSize,
+    (tenantListView === "current" ? tenantPage : formerTenantPage) * tenantPageSize + tenantPageSize,
+  );
+  useEffect(() => {
+    setDashboardTenantPage((page) => Math.min(page, Math.max(0, Math.ceil(visibleTenants.length / dashboardTenantPageSize) - 1)));
+    setTenantPage((page) => Math.min(page, Math.max(0, Math.ceil(visibleTenants.length / tenantPageSize) - 1)));
+    setFormerTenantPage((page) => Math.min(page, Math.max(0, Math.ceil(visibleFormerTenants.length / tenantPageSize) - 1)));
+  }, [visibleFormerTenants.length, visibleTenants.length]);
 
   async function addTenant(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -826,12 +1103,11 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
     const leaseStart = String(formData.get("leaseStart"));
     const leaseEnd = String(formData.get("leaseEnd"));
     if (leaseEnd <= leaseStart) {
-      setToast("Tarehe ya kuisha kodi lazima iwe baada ya tarehe ya kuanza.");
-      window.setTimeout(() => setToast(""), 3200);
+      notify("Tarehe ya kuisha kodi lazima iwe baada ya tarehe ya kuanza.", "error");
       return;
     }
     try {
-      await apiRequest("/api/tenants", {
+      const { tenant: createdTenant } = await apiRequest<{ tenant: ApiTenant }>("/api/tenants", {
         method: "POST",
         body: JSON.stringify({
           name: String(formData.get("name")).trim(),
@@ -848,13 +1124,19 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
           endDate: leaseEnd,
         }),
       });
-      await refreshDashboard();
+      setTenantRecords((current) => [createdTenant, ...current]);
+      setBuildings((current) => current.map((building) => ({
+        ...building,
+        rooms: building.rooms.map((room) => room.id === String(formData.get("roomId"))
+          ? { ...room, status: "Kina Mpangaji", rent: Number(formData.get("rent")) }
+          : room),
+      })));
       setShowModal(false);
-      setToast("Mpangaji amehifadhiwa.");
+      notify(t("Mpangaji amehifadhiwa."));
+      void refreshDashboard();
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kuhifadhi mpangaji.");
+      notify(error instanceof Error ? error.message : "Imeshindikana kuhifadhi mpangaji.", "error");
     }
-    window.setTimeout(() => setToast(""), 3200);
   }
 
   async function addBuilding(event: FormEvent<HTMLFormElement>) {
@@ -862,49 +1144,137 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
     const formData = new FormData(event.currentTarget);
     const name = String(formData.get("name")).trim();
     const roomCount = Number(formData.get("roomCount"));
-    const rent = Number(formData.get("rent"));
     try {
-      await apiRequest("/api/buildings", {
+      const { building } = await apiRequest<{ building: ApiBuilding }>("/api/buildings", {
         method: "POST",
-        body: JSON.stringify({ name, location: String(formData.get("location")), roomCount, rent }),
+        body: JSON.stringify({ name, location: String(formData.get("location")), roomCount }),
       });
-      await refreshDashboard();
+      setBuildings((current) => [mapBuilding(building), ...current]);
       setShowBuildingModal(false);
-      setToast(`Jengo ${name} limehifadhiwa na vyumba ${roomCount} vimeundwa.`);
+      notify(`${t("Jengo")} ${name} ${t("limehifadhiwa na vyumba vimeundwa.")}`);
+      void refreshDashboard();
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kuhifadhi jengo.");
+      notify(error instanceof Error ? error.message : "Imeshindikana kuhifadhi jengo.", "error");
     }
-    window.setTimeout(() => setToast(""), 3200);
+  }
+
+  async function editBuilding(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!buildingToEdit) return;
+    const formData = new FormData(event.currentTarget);
+    const name = String(formData.get("name")).trim();
+    const roomCount = Number(formData.get("roomCount"));
+    setSavingBuilding(true);
+    try {
+      await apiRequest(`/api/buildings/${buildingToEdit.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ name, location: String(formData.get("location")), roomCount }),
+      });
+      setBuildings((current) => current.map((building) => building.id === buildingToEdit.id
+        ? { ...building, name, location: String(formData.get("location")) }
+        : building));
+      setBuildingToEdit(null);
+      notify(t("Jengo limehifadhiwa."));
+      void refreshDashboard();
+    } catch (error) {
+      notify(error instanceof Error ? t(error.message) : t("Imeshindikana kuhifadhi jengo."), "error");
+    } finally {
+      setSavingBuilding(false);
+    }
+  }
+
+  async function deleteBuilding() {
+    if (!buildingToDelete) return;
+    setDeletingBuilding(true);
+    try {
+      await apiRequest(`/api/buildings/${buildingToDelete.id}`, { method: "DELETE" });
+      const buildingName = buildingToDelete.name;
+      setBuildings((current) => current.filter((building) => building.id !== buildingToDelete.id));
+      setBuildingToDelete(null);
+      notify(`${t("Jengo")} ${buildingName} ${t("na vyumba vyake vimefutwa.")}`);
+      void refreshDashboard();
+    } catch (error) {
+      notify(error instanceof Error ? t(error.message) : t("Imeshindikana kufuta jengo."), "error");
+    } finally {
+      setDeletingBuilding(false);
+    }
   }
 
   async function recordPayment(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!paymentTenant?.leaseId) {
-      setToast("Mkataba wa mpangaji haupatikani.");
+      notify("Mkataba wa mpangaji haupatikani.", "error");
       return;
     }
     const formData = new FormData(event.currentTarget);
     const paymentMethod = String(formData.get("paymentMethod"));
     try {
-      await apiRequest("/api/payments", {
+      const result = await apiRequest<{ payments: { period: string; amount: number; method: string; reference: string | null; paidAt: string }[] }>("/api/payments", {
         method: "POST",
         body: JSON.stringify({
           leaseId: paymentTenant.leaseId,
           method: paymentMethodToApi[paymentMethod],
           reference: String(formData.get("paymentReference")) || undefined,
           paidAt: String(formData.get("paymentDate")),
-          period: String(formData.get("billingPeriod")),
-          monthsPaid: Number(formData.get("monthsPaid")),
           amountPaid: Number(formData.get("amountPaid")),
         }),
       });
-      await refreshDashboard();
+      const optimisticTransactions: Transaction[] = result.payments.map((payment, index) => ({
+        id: `optimistic-${Date.now()}-${index}`,
+        leaseId: paymentTenant.leaseId,
+        period: periodForDate(payment.period),
+        tenantName: paymentTenant.name,
+        room: paymentTenant.room,
+        amount: payment.amount,
+        method: payment.method,
+        reference: payment.reference || "—",
+        paidAt: payment.paidAt,
+        date: new Date(payment.paidAt).toLocaleDateString(dateLocale[locale], { day: "2-digit", month: "short", year: "numeric" }),
+        status: "Imelipwa",
+      }));
+      setTransactions((current) => [...optimisticTransactions, ...current]);
       setPaymentTenant(null);
-      setToast(`Malipo ya ${paymentTenant.name} yamehifadhiwa.`);
+      notify(`${t("Malipo ya")} ${paymentTenant.name} ${t("yamehifadhiwa.")}`);
+      void refreshDashboard();
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kuhifadhi malipo.");
+      notify(error instanceof Error ? error.message : "Imeshindikana kuhifadhi malipo.", "error");
     }
-    window.setTimeout(() => setToast(""), 3200);
+  }
+
+  async function moveOutTenant(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!tenantToMoveOut?.leaseId) return;
+    const formData = new FormData(event.currentTarget);
+    const moveOutDate = String(formData.get("moveOutDate"));
+    const reason = String(formData.get("reason")).trim();
+    setMovingOut(true);
+    try {
+      await apiRequest(`/api/tenants/${tenantToMoveOut.id}/move-out`, {
+        method: "POST",
+        body: JSON.stringify({ leaseId: tenantToMoveOut.leaseId, moveOutDate, reason: reason || undefined }),
+      });
+      setTenantRecords((current) => current.map((tenant) => tenant.id !== tenantToMoveOut.id
+        ? tenant
+        : {
+          ...tenant,
+          leases: tenant.leases.map((lease) => lease.id !== tenantToMoveOut.leaseId
+            ? lease
+            : { ...lease, status: "MOVED_OUT", endDate: moveOutDate, moveOutDate, moveOutReason: reason || null }),
+        }));
+      setBuildings((current) => current.map((building) => ({
+        ...building,
+        rooms: building.rooms.map((room) => room.id === tenantToMoveOut.roomId
+          ? { ...room, status: "Wazi" }
+          : room),
+      })));
+      setTenantToMoveOut(null);
+      notify(t("Mpangaji amehama. Mkataba na malipo vimehifadhiwa kwenye historia."));
+      void refreshDashboard();
+    } catch (error) {
+      notify(error instanceof Error ? t(error.message) : t("Imeshindikana kusajili kuhama kwa mpangaji."), "error");
+    } finally {
+      setMovingOut(false);
+    }
   }
 
   async function showTenantProfile(tenant: Tenant) {
@@ -919,20 +1289,7 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
           : current,
       );
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kupakia wasifu.");
-    }
-  }
-
-  async function updateRoomStatus(room: Room, status: RoomStatus) {
-    if (!room.id) return;
-    try {
-      await apiRequest(`/api/rooms/${room.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ status: roomStatusToApi[status] }),
-      });
-      await refreshDashboard();
-    } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kubadili hali ya chumba.");
+      notify(error instanceof Error ? error.message : "Imeshindikana kupakia wasifu.", "error");
     }
   }
 
@@ -953,18 +1310,14 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
       });
       setCreatedInvite({ url: result.inviteUrl, emailSent: result.emailSent });
     } catch (error) {
-      setToast(error instanceof Error ? error.message : "Imeshindikana kutengeneza mwaliko.");
+      notify(error instanceof Error ? error.message : "Imeshindikana kutengeneza mwaliko.", "error");
     }
   }
 
-  if (loading) {
-    return <main className="auth-page"><p className="auth-message">Inapakia taarifa za dashibodi...</p></main>;
-  }
-
-  const paidCount = tenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.monthlyPaid > 0).length;
-  const partialPaidCount = tenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.monthlyPaid > 0 && tenant.monthlyPaid < tenant.rent).length;
-  const owedCount = tenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.leaseHasStarted && tenant.monthlyPaid <= 0).length;
-  const soonCount = tenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").length;
+  const paidCount = activeTenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.leaseHasStarted && tenant.balanceToDate === 0).length;
+  const partialPaidCount = activeTenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.monthlyPaid > 0 && tenant.monthlyPaid < tenant.rent).length;
+  const owedCount = activeTenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.leaseHasStarted && tenant.balanceToDate > 0).length;
+  const soonCount = activeTenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").length;
   const reminderCount = owedCount + soonCount;
   const paidPercent = expectedTermRent ? Math.min(100, (collectedTermRent / expectedTermRent) * 100) : 0;
   const duePercent = expectedTermRent ? Math.max(0, 100 - paidPercent) : 0;
@@ -1016,7 +1369,7 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
         <span className="avatar avatar-owner">{ownerInitials}</span>
           <span className="profile-copy">
           <strong>{ownerName}</strong>
-            <small>{t("Mwenye nyumba")}</small>
+            <small>{ownerEmail || t("Mwenye nyumba")}</small>
           </span>
           <Icon name="dots" size={18} />
         </a>
@@ -1061,14 +1414,13 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
               aria-label={t("Arifa 3")}
               className="notification-button"
               onClick={() => {
-                setToast(t("Una vikumbusho 3 vinavyohitaji kuangaliwa."));
-                window.setTimeout(() => setToast(""), 3200);
+                notify(t("Una vikumbusho 3 vinavyohitaji kuangaliwa."), "notice");
               }}
               type="button"
             >
               <Icon name="bell" size={19} /><i />
             </button>
-            <div className="account-menu-wrap">
+            <div className="account-menu-wrap" ref={accountMenuRef}>
               <button
                 aria-expanded={accountMenuOpen}
                 aria-haspopup="menu"
@@ -1080,22 +1432,35 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
                 {ownerInitials}
               </button>
               {accountMenuOpen && (
-                <div className="account-dropdown" role="menu">
-                  <a href="/profile" onClick={() => setAccountMenuOpen(false)} role="menuitem">{t("Profile")}</a>
-                  <button onClick={() => { void signOut({ callbackUrl: "/login" }); }} role="menuitem" type="button">{t("Logout")}</button>
+                <div className="account-dropdown account-popover" role="menu">
+                  <div className="account-popover-identity">
+                    <span className="avatar avatar-owner">{ownerInitials}</span>
+                    <span><strong>{ownerName}</strong><small>{ownerEmail || t("Mwenye nyumba")}</small></span>
+                  </div>
+                  <div className="account-popover-property"><small>{t("Jengo linaloangaliwa")}</small><strong>{buildings.length === 1 ? buildings[0].name : buildings.length > 1 ? t("Majengo yote") : t("Hakuna jengo lililoongezwa")}</strong></div>
+                  <a href="/profile" onClick={() => setAccountMenuOpen(false)} role="menuitem">{t("Mipangilio ya Akaunti")}</a>
+                  <button onClick={() => { toggleTheme(); setAccountMenuOpen(false); }} role="menuitem" type="button">{theme === "light" ? t("Badilisha Muonekano · Giza") : t("Badilisha Muonekano · Mwanga")}</button>
+                  <button onClick={() => { void signOut({ callbackUrl: "/login" }); }} role="menuitem" type="button">{t("Toka kwenye akaunti")}</button>
                 </div>
               )}
             </div>
           </div>
         </header>
 
-        <div className="dashboard-content">
+        <div className={`dashboard-content ${loading ? "dashboard-loading" : ""}`}>
+          {loading && <DashboardSkeleton />}
+          {dataLoadError && (
+            <div aria-live="polite" className="data-load-error" role="alert">
+              <span>{dataLoadError}</span>
+              <button className="button button-outline" onClick={() => { void refreshDashboard(); }} type="button">{t("Jaribu tena")}</button>
+            </div>
+          )}
           {activeView === "Muhtasari" && (
             <>
           <section className="welcome-row">
             <div>
               <div className="eyebrow">{todayLabel.toLocaleUpperCase("sw-TZ")} <span className="live-dot" /></div>
-              <h1>{t("Habari za asubuhi,")} {ownerName.split(/\s+/)[0]} <span className="wave">✦</span></h1>
+              <h1>{greetingKey && t(greetingKey)} {ownerName.split(/\s+/)[0]} <span className="wave">✦</span></h1>
               <p>{t("Huu hapa muhtasari wa nyumba zako kwa mwezi huu.")}</p>
             </div>
             <div className="payment-page-actions">
@@ -1119,20 +1484,20 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
             </article>
             <article className="stat-card">
               <div className="stat-heading"><span>{t("WAPANGAJI WOTE")}</span><span className="stat-icon stat-lilac"><Icon name="users" size={18} /></span></div>
-              <strong className="stat-value">{String(tenants.length).padStart(2, "0")} <small>{t("wapangaji")}</small></strong>
+              <strong className="stat-value">{String(activeTenants.length).padStart(2, "0")} <small>{t("wapangaji")}</small></strong>
               <div className="stat-foot"><span className="neutral-dot">●</span><span>{t("katika majengo")} {buildings.length}</span></div>
               <div aria-hidden="true" className="sparkline spark-purple"><svg viewBox="0 0 100 30"><path d="M2 24 C15 24 14 17 26 19 S41 8 50 15 64 12 74 9 88 17 98 4" /></svg></div>
             </article>
             <article className="stat-card">
               <div className="stat-heading"><span>{t("WAMELIPA KODI")}</span><span className="stat-icon stat-mint"><Icon name="check" size={19} /></span></div>
-              <strong className="stat-value">{String(paidCount).padStart(2, "0")} <small>/ {String(tenants.length).padStart(2, "0")} {t("wapangaji")}</small></strong>
+              <strong className="stat-value">{String(paidCount).padStart(2, "0")} <small>/ {String(activeTenants.length).padStart(2, "0")} {t("wapangaji")}</small></strong>
               <div className="stat-foot"><span className="status-text paid-text">● {t("Wamelipa")}</span><span>{partialPaidCount > 0 ? `${partialPaidCount} ${t("malipo ya sehemu")}` : t("kipindi hiki")}</span></div>
-              <div className="progress-track"><span style={{ width: `${tenants.length ? (paidCount / tenants.length) * 100 : 0}%` }} /></div>
+              <div className="progress-track"><span style={{ width: `${activeTenants.length ? (paidCount / activeTenants.length) * 100 : 0}%` }} /></div>
             </article>
             <article className="stat-card">
               <div className="stat-heading"><span>{t("WANAODAIWA")}</span><span className="stat-icon stat-amber"><Icon name="calendar" size={18} /></span></div>
               <strong className="stat-value">{String(owedCount).padStart(2, "0")} <small>{t("hawajalipa")}</small></strong>
-              <div className="stat-foot"><span className="status-text overdue-text">● Inadaiwa</span><span>{t("malipo ya mwezi huu")}</span></div>
+              <div className="stat-foot"><span className="status-text overdue-text">● {t("Inadaiwa")}</span><span>{t("malipo ya mwezi huu")}</span></div>
               <div className="due-mini"><span /><span /><span /><span /><span className="due-filled" /></div>
             </article>
           </section>
@@ -1162,10 +1527,10 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
             <article className="panel reminders-panel">
               <div className="panel-heading">
                 <div><h2>{t("Vikumbusho vya karibu")}</h2><p>{t("Wapangaji wanaohitaji ufuatiliaji")}</p></div>
-                <span className="reminder-count">{tenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").length}</span>
+                <span className="reminder-count">{activeTenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").length}</span>
               </div>
               <div className="reminder-list">
-                                {tenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").slice(0, 3).map((tenant) => {
+                                {activeTenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").slice(0, 3).map((tenant) => {
                   const endDate = new Date(tenant.leaseEnd || "");
                   const daysLeft = Math.max(0, Math.ceil((endDate.getTime() - Date.now()) / 86400000));
                   return (
@@ -1176,15 +1541,14 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
                     </div>
                   );
                 })}
-                {tenants.every((tenant) => tenant.status !== "Inakaribia") && (
+                {activeTenants.every((tenant) => tenant.status !== "Inakaribia") && (
                   <p className="empty-row">{t("Hakuna mkataba unaokaribia kuisha.")}</p>
                 )}
               </div>
               <button
                 className="text-link"
                 onClick={() => {
-                  setToast(t("Vikumbusho ni vya mfano; havijatumwa kwa mpangaji."));
-                  window.setTimeout(() => setToast(""), 3200);
+                  setActiveView("Ukumbusho");
                 }}
                 type="button"
               >
@@ -1201,7 +1565,7 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
                   <Icon name="search" size={17} />
                   <input
                     aria-label={t("Tafuta mpangaji au chumba")}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => { setSearch(event.target.value); setDashboardTenantPage(0); setTenantPage(0); setFormerTenantPage(0); }}
                     placeholder={t("Tafuta mpangaji...")}
                     value={search}
                   />
@@ -1215,17 +1579,17 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
             </div>
 
             <div aria-label={t("Chuja wapangaji")} className="filter-tabs" role="tablist">
-              {["Wote", "Wamelipa", "Wanaodaiwa"].map((filter) => (
+              {["Wote", "Waliolipa", "Wanaodaiwa"].map((filter) => (
                 <button
                   aria-selected={activeFilter === filter}
                   className={activeFilter === filter ? "filter-active" : ""}
                   key={filter}
-                  onClick={() => setActiveFilter(filter)}
+                  onClick={() => { setActiveFilter(filter); setDashboardTenantPage(0); setTenantPage(0); }}
                   role="tab"
                   type="button"
                 >
                   {t(filter)}
-                  <span>{filter === "Wote" ? tenants.length : filter === "Wamelipa" ? paidCount : owedCount}</span>
+                  <span>{filter === "Wote" ? activeTenants.length : filter === "Waliolipa" ? paidCount : owedCount}</span>
                 </button>
               ))}
             </div>
@@ -1233,38 +1597,35 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
             <div className="table-scroll">
               <table>
                 <thead>
-                  <tr><th>{t("MPANGAJI")}</th><th>{t("CHUMBA / JENGO")}</th><th>{t("Kodi ya kipindi")}</th><th>{t("Imelipwa jumla")}</th><th>{t("Deni linalobaki")}</th><th>{t("Asilimia imelipwa")}</th><th>{t("Miezi iliyolipwa")}</th><th>{t("Imelipwa mwezi huu")}</th><th>{t("HALI")}</th><th /></tr>
+                  <tr><th>{t("MPANGAJI")}</th><th>{t("CHUMBA / JENGO")}</th><th>{t("Kodi ya mkataba")}</th><th>{t("Malipo ya mwezi")}</th><th>{t("Maendeleo")}</th><th>{t("HALI")}</th><th /></tr>
                 </thead>
                 <tbody>
-                  {visibleTenants.map((tenant) => (
+                  {paginatedDashboardTenants.map((tenant) => (
                     <tr key={tenant.id}>
                       <td><div className="tenant-cell"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><span><strong>{tenant.name}</strong><small>{tenant.phone}</small></span></div></td>
                       <td><span className="room-name">{tenant.room}</span><small className="table-subtext">{tenant.building}</small></td>
-                      <td className="rent-cell">{formatCurrency(tenant.expectedTotal)}</td>
-                      <td className="rent-cell">{formatCurrency(tenant.paidTotal)}</td>
-                      <td className="rent-cell">{formatCurrency(tenant.balance)}</td>
-                      <td><div className="tenant-payment-progress"><strong>{tenant.paidPercent.toFixed(1)}%</strong><span><i style={{ width: `${tenant.paidPercent}%` }} /></span></div></td>
-                      <td><strong>{paidMonthsLabel(tenant, t)}</strong></td>
-                      <td className="rent-cell">{formatCurrency(tenant.monthlyPaid)} <small className="table-subtext">/ {formatCurrency(tenant.rent)}</small></td>
-                      <td><span className={`status-pill ${!tenant.leaseHasStarted ? "pill-soon" : tenant.status === "Imelipwa" ? "pill-paid" : "pill-overdue"}`}><i />{!tenant.leaseHasStarted ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}` : tenant.status === "Imelipwa" ? t("Wamelipa") : t("Hajalipa mwezi huu")}</span></td>
+                      <td className="tenant-finance-cell"><strong>{formatCurrency(tenant.expectedTotal)}</strong><small>{t("Kodi ya mwezi")}: {formatCurrency(tenant.rent)} · {t("Salio la mkataba")}: {formatCurrency(tenant.balance)}</small></td>
+                      <td className="tenant-finance-cell"><strong>{formatCurrency(tenant.monthlyPaid)} / {formatCurrency(tenant.rent)}</strong><small>{t("Deni la mwezi linalobaki")}: {formatCurrency(Math.max(0, tenant.rent - tenant.monthlyPaid))}</small></td>
+                      <td><div className="tenant-payment-progress"><strong>{tenant.paidPercent.toFixed(1)}%</strong><span><i style={{ width: `${tenant.paidPercent}%` }} /></span><small>{paidMonthsLabel(tenant, t)}</small></div></td>
+                      <td><span className={`status-pill ${tenant.movedOut ? "pill-moved-out" : !tenant.leaseHasStarted ? "pill-soon" : tenant.balanceToDate === 0 ? "pill-paid" : "pill-overdue"}`}><i />{tenant.movedOut ? t("Amehama") : !tenant.leaseHasStarted ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}` : tenant.balanceToDate === 0 ? t("Wamelipa") : tenant.monthlyPaid > 0 ? t("Malipo ya sehemu") : t("Hajalipa mwezi huu")}</span></td>
                       <td>
-                        {tenant.status !== "Imelipwa" && tenant.leaseActive ? (
-                          <button aria-label={`${t("Rekodi malipo")} ${tenant.name}`} className="row-action" onClick={() => setPaymentTenant(tenant)} title={t("Rekodi malipo")} type="button"><Icon name="wallet" size={17} /></button>
+                        {tenant.balance > 0 && tenant.leaseActive ? (
+                          <button aria-label={`Malizia malipo ya ${tenant.name}`} className="row-action" onClick={() => setPaymentTenant(tenant)} title="Malizia Malipo" type="button"><Icon name="wallet" size={17} /></button>
                         ) : (
                           <button aria-label={`${t("Tazama wasifu")} ${tenant.name}`} className="row-action" onClick={() => { void showTenantProfile(tenant); }} title={t("Tazama wasifu")} type="button"><Icon name="dots" size={18} /></button>
                         )}
                       </td>
                     </tr>
                   ))}
-                  {visibleTenants.length === 0 && (
-                    <tr><td className="empty-row" colSpan={10}>{t("Hakuna mpangaji aliyepatikana kwa utafutaji huu.")}</td></tr>
+                  {paginatedDashboardTenants.length === 0 && (
+                    <tr><td className="empty-row" colSpan={7}>{t("Hakuna mpangaji aliyepatikana kwa utafutaji huu.")}</td></tr>
                   )}
                 </tbody>
               </table>
             </div>
             <footer className="table-footer">
-              <span>{t("Inaonyesha")} <strong>{visibleTenants.length}</strong> {t("kati ya")} <strong>{tenants.length}</strong> {t("wapangaji")} · {t("Jumla iliyolipwa mwezi huu")}: <strong>{formatCurrency(collectedPeriodRent)}</strong></span>
-              <button className="text-link" onClick={() => setActiveFilter("Wote")} type="button">{t("Orodha yote")} <Icon name="arrow" size={15} /></button>
+              <span>{t("Inaonyesha")} <strong>{paginatedDashboardTenants.length}</strong> {t("kati ya")} <strong>{visibleTenants.length}</strong> {t("wapangaji")} · {t("Jumla iliyolipwa mwezi huu")}: <strong>{formatCurrency(collectedPeriodRent)}</strong></span>
+              <div><TablePagination onPageChange={setDashboardTenantPage} page={dashboardTenantPage} pageSize={dashboardTenantPageSize} t={t} total={visibleTenants.length} /><button className="text-link" onClick={() => { setActiveFilter("Wote"); setTenantListView("current"); setActiveView("Wapangaji"); }} type="button">{t("Orodha yote")} <Icon name="arrow" size={15} /></button></div>
             </footer>
           </section>
 
@@ -1277,9 +1638,16 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
           {activeView === "Majengo" && (
             <>
               <section className="page-header">
-                <div><div className="eyebrow">USIMAMIZI WA NYUMBA</div><h1>{t("Majengo")}</h1><p>{t("Dhibiti majengo, vyumba na hadhi zao.")}</p></div>
+                <div><div className="eyebrow">{t("USIMAMIZI WA NYUMBA")}</div><h1>{t("Majengo")}</h1><p>{t("Dhibiti majengo, vyumba na hadhi zao.")}</p></div>
                 <button className="button button-primary" onClick={() => setShowBuildingModal(true)} type="button"><Icon name="plus" size={17} /> {t("Ongeza Jengo Jipya")}</button>
               </section>
+              <div aria-label={t("Chuja vyumba")} className="filter-tabs room-filter-tabs" role="tablist">
+                {(["Vyote", "Wazi", "Kina Mpangaji"] as RoomFilter[]).map((filter) => (
+                  <button aria-selected={roomFilter === filter} className={roomFilter === filter ? "filter-active" : ""} key={filter} onClick={() => setRoomFilter(filter)} role="tab" type="button">
+                    {t(filter === "Kina Mpangaji" ? "Vina Mpangaji" : filter)}<span>{buildings.reduce((count, building) => count + building.rooms.filter((room) => filter === "Vyote" || room.status === filter).length, 0)}</span>
+                  </button>
+                ))}
+              </div>
               <section className="building-grid">
                 {buildings.map((building) => {
                   const occupied = building.rooms.filter((room) => room.status === "Kina Mpangaji").length;
@@ -1290,26 +1658,47 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
                       <div className="building-card-head">
                         <span className="building-large-icon"><Icon name="building" size={24} /></span>
                         <div><h2>{building.name}</h2><p>{building.location}</p></div>
-                        <button aria-label={`Chaguo za ${building.name}`} className="icon-button" type="button"><Icon name="dots" /></button>
+                        <div className="building-actions" ref={openBuildingMenu === String(building.id) ? buildingMenuRef : null}>
+                          <button
+                            aria-label={`${t("Chaguo za jengo")}: ${building.name}`}
+                            aria-expanded={openBuildingMenu === String(building.id)}
+                            aria-haspopup="menu"
+                            aria-controls={`building-menu-${building.id}`}
+                            className="building-menu-trigger"
+                            onClick={() => setOpenBuildingMenu((current) => current === String(building.id) ? null : String(building.id))}
+                            type="button"
+                          >
+                            <Icon name="more-vertical" size={19} />
+                          </button>
+                          {openBuildingMenu === String(building.id) && (
+                            <div className="building-dropdown" id={`building-menu-${building.id}`} role="menu">
+                              <button role="menuitem" onClick={() => { setOpenBuildingMenu(null); setBuildingToEdit(building); }} type="button">
+                                <Icon name="edit" size={16} />{t("Hariri Jengo")}
+                              </button>
+                              <button className="building-delete-action" role="menuitem" onClick={() => { setOpenBuildingMenu(null); setBuildingToDelete(building); }} type="button">
+                                <Icon name="trash" size={16} />{t("Futa Jengo")}
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <div className="building-stats">
                         <div><span>{t("Vyumba vyote")}</span><strong>{building.rooms.length}</strong></div>
                         <div><span>{t("Vilivyokaliwa")}</span><strong className="stat-occupied">{occupied}</strong></div>
                         <div><span>{t("Vilivyo wazi")}</span><strong className="stat-vacant">{vacant}</strong></div>
                       </div>
-                      <div className="room-status-summary"><span>{maintenance} yamefungwa kwa matengenezo</span><strong>{formatCurrency(building.rent)}</strong></div>
+                      <div className="room-status-summary"><span>{maintenance} {t("Vyumba vipo kwenye matengenezo")}</span><span>{t("Kodi huwekwa mpangaji akisajiliwa")}</span></div>
                       <div className="room-grid">
-                        {building.rooms.map((room) => (
+                        {building.rooms.filter((room) => roomFilter === "Vyote" || room.status === roomFilter).map((room) => {
+                          const roomTenant = tenants.find((tenant) => tenant.roomId === room.id && tenant.leaseStatus === "ACTIVE");
+                          return (
                           <div className="room-box" key={room.number}>
-                            <div><strong>{room.number}</strong><span className={`room-status room-${room.status.toLowerCase().replace(/\s/g, "-")}`}>{room.status}</span></div>
-                            <strong>{formatCurrency(room.rent)}</strong>
-                            <select
-                              aria-label={`Badili hadhi ya chumba ${room.number}`}
-                              value={room.status}
-                              onChange={(event) => { void updateRoomStatus(room, event.target.value as RoomStatus); }}
-                            >
-                              <option>Wazi</option><option>Kina Mpangaji</option><option>Matengenezo</option>
-                            </select>
+                            <div><strong>{room.number}</strong><span className={`room-status room-${room.status.toLowerCase().replace(/\s/g, "-")}`}>{t(room.status)}</span></div>
+                            <strong className="room-rent">{room.rent > 0 ? formatCurrency(room.rent) : t("Kodi huwekwa mpangaji akisajiliwa")}</strong>
+                            {roomTenant && <span className="room-tenant-name">{roomTenant.name}</span>}
+                            {room.status === "Kina Mpangaji" && roomTenant && (
+                              <button className="button button-move-out" onClick={() => setTenantToMoveOut(roomTenant)} type="button">{t("Hamisha Mpangaji")}</button>
+                            )}
                             {room.status === "Wazi" && room.id && (
                               <button
                                 className="button button-outline room-invite-button"
@@ -1320,11 +1709,12 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
                                 }}
                                 type="button"
                               >
-                                Alika mpangaji
+                                {t("Alika mpangaji")}
                               </button>
                             )}
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </article>
                   );
@@ -1341,31 +1731,59 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
               </section>
               <section className="panel tenants-panel full-page-panel">
                 <div className="panel-heading tenants-heading">
-                  <div><h2>{t("Orodha ya wapangaji")}</h2><p>{tenants.length} {t("wapangaji")} wameandikishwa</p></div>
+                  <div><h2>{t("Orodha ya wapangaji")}</h2><p>{activeTenants.length} {t("wapangaji")} · {formerTenants.length} {t("Waliohama")}</p></div>
                   <div className="tenant-tools">
-                    <label className="search-field"><Icon name="search" size={17} /><input aria-label={t("Tafuta wapangaji")} onChange={(event) => setSearch(event.target.value)} placeholder={t("Tafuta jina, chumba au simu...")} value={search} /></label>
+                    <label className="search-field"><Icon name="search" size={17} /><input aria-label={t("Tafuta wapangaji")} onChange={(event) => { setSearch(event.target.value); setTenantPage(0); setFormerTenantPage(0); }} placeholder={t("Tafuta jina, chumba au simu...")} value={search} /></label>
                     <label className="month-filter"><Icon name="calendar" size={16} /><span className="sr-only">{t("Chagua mwezi")}</span><input aria-label={t("Chagua mwezi")} onChange={(event) => setSelectedPeriod(event.target.value)} type="month" value={selectedPeriod} /></label>
                   </div>
                 </div>
+                <div style={{ alignItems: "flex-end", borderBottom: "1px solid #edf1ee", display: "flex", flexWrap: "wrap" }}>
+                  <div aria-label={t("Orodha ya wapangaji")} className="filter-tabs tenant-list-tabs" role="tablist" style={{ borderBottom: 0, gap: 18, padding: "12px 18px 0" }}>
+                    {([
+                      { view: "current" as const, label: "Wapangaji wa sasa", count: activeTenants.length },
+                      { view: "former" as const, label: "Waliohama", count: formerTenants.length },
+                    ]).map(({ view, label, count }) => (
+                      <button aria-selected={tenantListView === view} className={tenantListView === view ? "filter-active" : ""} key={view} onClick={() => setTenantListView(view)} role="tab" type="button">
+                        {t(label)}<span>{count}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {tenantListView === "current" && (
+                    <div aria-label={t("Chuja wapangaji")} className="filter-tabs" role="tablist" style={{ borderBottom: 0, gap: 18, padding: "12px 18px 0" }}>
+                      {["Wote", "Waliolipa", "Wanaodaiwa"].map((filter) => (
+                        <button aria-selected={activeFilter === filter} className={activeFilter === filter ? "filter-active" : ""} key={filter} onClick={() => { setActiveFilter(filter); setTenantPage(0); }} role="tab" type="button">
+                          {t(filter)}<span>{filter === "Wote" ? activeTenants.length : filter === "Waliolipa" ? paidCount : owedCount}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
                 <div className="table-scroll">
                   <table>
-                    <thead><tr><th>{t("MPANGAJI")}</th><th>{t("Chumba")}</th><th>{t("Kodi ya kipindi")}</th><th>{t("Imelipwa jumla")}</th><th>{t("Deni linalobaki")}</th><th>{t("Asilimia imelipwa")}</th><th>{t("Miezi iliyolipwa")}</th><th>{t("Imelipwa mwezi huu")}</th><th>{t("HALI")}</th><th /></tr></thead>
-                    <tbody>{tenants.filter((tenant) => `${tenant.name} ${tenant.room} ${tenant.phone}`.toLowerCase().includes(search.toLowerCase())).map((tenant) => (
+                    <thead><tr><th>{t("MPANGAJI")}</th><th>{t("Chumba / jengo")}</th><th>{t("Kodi ya mkataba")}</th><th>{t("Malipo ya mwezi")}</th><th>{t("Maendeleo")}</th><th>{t("HALI")}</th><th /></tr></thead>
+                    <tbody>{paginatedTenantRows.map((tenant) => (
                       <tr key={tenant.id}>
                         <td><button className="tenant-link" onClick={() => { void showTenantProfile(tenant); }} type="button"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><span><strong>{tenant.name}</strong><small>{tenant.phone}</small></span></button></td>
                         <td><span className="room-name">{tenant.room}</span><small className="table-subtext">{tenant.building}</small></td>
-                        <td className="rent-cell">{formatCurrency(tenant.expectedTotal)}</td>
-                        <td className="rent-cell">{formatCurrency(tenant.paidTotal)}</td>
-                        <td className="rent-cell">{formatCurrency(tenant.balance)}</td>
-                        <td><div className="tenant-payment-progress"><strong>{tenant.paidPercent.toFixed(1)}%</strong><span><i style={{ width: `${tenant.paidPercent}%` }} /></span></div></td>
-                        <td><strong>{paidMonthsLabel(tenant, t)}</strong></td>
-                        <td className="rent-cell">{formatCurrency(tenant.monthlyPaid)} / {formatCurrency(tenant.rent)}</td>
-                        <td><span className={`status-pill ${!tenant.leaseHasStarted ? "pill-soon" : tenant.status === "Imelipwa" ? "pill-paid" : "pill-overdue"}`}><i />{!tenant.leaseHasStarted ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}` : tenant.status === "Imelipwa" ? t("Wamelipa") : t("Hajalipa mwezi huu")}</span></td>
-                        <td><button className="row-action" aria-label={`Angalia wasifu wa ${tenant.name}`} onClick={() => setSelectedTenant(tenant)} type="button"><Icon name="chevron" size={16} /></button></td>
+                        <td className="tenant-finance-cell"><strong>{formatCurrency(tenant.expectedTotal)}</strong><small>{t("Kodi ya mwezi")}: {formatCurrency(tenant.rent)} · {t("Salio la mkataba")}: {formatCurrency(tenant.balance)}</small></td>
+                        <td className="tenant-finance-cell"><strong>{formatCurrency(tenant.monthlyPaid)} / {formatCurrency(tenant.rent)}</strong><small>{t("Deni la mwezi linalobaki")}: {formatCurrency(Math.max(0, tenant.rent - tenant.monthlyPaid))}</small></td>
+                        <td><div className="tenant-payment-progress"><strong>{tenant.paidPercent.toFixed(1)}%</strong><span><i style={{ width: `${tenant.paidPercent}%` }} /></span><small>{paidMonthsLabel(tenant, t)}</small></div></td>
+                        <td><span className={`status-pill ${tenant.movedOut ? "pill-moved-out" : !tenant.leaseHasStarted ? "pill-soon" : tenant.balanceToDate === 0 ? "pill-paid" : "pill-overdue"}`}><i />{tenant.movedOut ? t("Amehama") : !tenant.leaseHasStarted ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}` : tenant.balanceToDate === 0 ? t("Wamelipa") : tenant.monthlyPaid > 0 ? t("Malipo ya sehemu") : t("Hajalipa mwezi huu")}</span></td>
+                        <td><div className="tenant-row-actions">
+                          {tenant.leaseStatus === "ACTIVE" && <button className="button button-move-out" onClick={() => setTenantToMoveOut(tenant)} type="button">{t("Hamisha Mpangaji")}</button>}
+                          <button className="row-action" aria-label={`${t("Tazama wasifu")} ${tenant.name}`} onClick={() => setSelectedTenant(tenant)} type="button"><Icon name="chevron" size={16} /></button>
+                        </div></td>
                       </tr>
-                    ))}</tbody>
+                    ))}{paginatedTenantRows.length === 0 && <tr><td className="empty-row" colSpan={7}>{t("Hakuna mpangaji aliyepatikana kwa utafutaji huu.")}</td></tr>}</tbody>
                   </table>
                 </div>
+                <TablePagination
+                  onPageChange={tenantListView === "current" ? setTenantPage : setFormerTenantPage}
+                  page={tenantListView === "current" ? tenantPage : formerTenantPage}
+                  pageSize={tenantPageSize}
+                  t={t}
+                  total={tenantListRows.length}
+                />
               </section>
             </>
           )}
@@ -1376,7 +1794,7 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
                 <div><div className="eyebrow">{t("MALIPO YA KODI")}</div><h1>{t("Malipo")}</h1><p>{t("Fuatilia miamala na deni za wapangaji.")}</p></div>
                 <div className="payment-page-actions">
                   <label className="month-filter"><Icon name="calendar" size={16} /><span className="sr-only">{t("Chagua mwezi")}</span><input aria-label={t("Chagua mwezi")} onChange={(event) => setSelectedPeriod(event.target.value)} type="month" value={selectedPeriod} /></label>
-                  <button className="button button-primary" disabled={!tenants.some((tenant) => tenant.leaseActive && tenant.status !== "Imelipwa")} onClick={() => setPaymentTenant(tenants.find((tenant) => tenant.leaseActive && tenant.status !== "Imelipwa") || null)} type="button"><Icon name="plus" size={17} /> {t("Rekodi Malipo Mapya")}</button>
+                  <button className="button button-primary" disabled={!tenants.some((tenant) => tenant.leaseActive && tenant.balance > 0)} onClick={() => setPaymentTenant(tenants.find((tenant) => tenant.leaseActive && tenant.balance > 0) || null)} type="button"><Icon name="plus" size={17} /> Ongeza Malipo</button>
                 </div>
               </section>
               <section className="stats-grid payment-stats">
@@ -1386,22 +1804,24 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
               </section>
               <section className="panel full-page-panel">
                 <div className="panel-heading tenants-heading"><div><h2>{t("Hali ya malipo kwa mwezi")}</h2><p>{new Intl.DateTimeFormat(dateLocale[locale], { month: "long", year: "numeric" }).format(new Date(`${selectedPeriod}-01T00:00:00`))} · {t("Jumla iliyolipwa mwezi huu")}: <strong>{formatCurrency(collectedPeriodRent)}</strong></p></div></div>
-                <div className="table-scroll"><table><thead><tr><th>{t("MPANGAJI")}</th><th>{t("CHUMBA / JENGO")}</th><th>{t("Kodi inayotarajiwa")}</th><th>{t("Kiasi kilicholipwa")}</th><th>{t("Deni la mwezi linalobaki")}</th><th>{t("HALI")}</th></tr></thead><tbody>{tenants.map((tenant) => {
-                  const monthlyBalance = tenant.leaseHasStarted ? Math.max(0, tenant.rent - tenant.monthlyPaid) : 0;
-                  const monthlyStatus = !tenant.leaseHasStarted
+                <div className="table-scroll"><table><thead><tr><th>{t("MPANGAJI")}</th><th>{t("CHUMBA / JENGO")}</th><th>{t("Kodi inayotarajiwa")}</th><th>{t("Kiasi kilicholipwa")}</th><th>{t("Deni la mwezi linalobaki")}</th><th>{t("HALI")}</th><th>MALIPO</th></tr></thead><tbody>{tenants.map((tenant) => {
+                  const monthlyBalance = tenant.leaseCoversPeriod && tenant.leaseHasStarted ? Math.max(0, tenant.rent - tenant.monthlyPaid) : 0;
+                  const monthlyStatus = !tenant.leaseCoversPeriod
+                    ? tenant.leaseHasStarted ? "Nje ya kipindi cha mkataba" : `${t("Mkataba utaanza")}: ${tenant.leaseStart}`
+                    : !tenant.leaseHasStarted
                     ? `${t("Mkataba utaanza")}: ${tenant.leaseStart}`
                     : monthlyBalance === 0
                       ? t("Wamelipa")
                       : tenant.monthlyPaid > 0
                         ? t("Malipo ya sehemu")
-                        : t("Hajalipa mwezi huu");
-                  return <tr key={tenant.id}><td><strong>{tenant.name}</strong></td><td>{tenant.room} · {tenant.building}</td><td className="rent-cell">{tenant.leaseHasStarted ? formatCurrency(tenant.rent) : "—"}</td><td className="rent-cell">{formatCurrency(tenant.monthlyPaid)}</td><td className="rent-cell">{tenant.leaseHasStarted ? formatCurrency(monthlyBalance) : "—"}</td><td><span className={`status-pill ${!tenant.leaseHasStarted ? "pill-soon" : monthlyBalance === 0 ? "pill-paid" : tenant.monthlyPaid > 0 ? "pill-soon" : "pill-overdue"}`}><i />{monthlyStatus}</span></td></tr>;
-                })}{tenants.length === 0 && <tr><td className="empty-row" colSpan={6}>{t("Hakuna wapangaji waliokuwa kwenye mkataba katika mwezi huu.")}</td></tr>}</tbody></table></div>
+                        : t("Inadaiwa");
+                  return <tr key={tenant.id}><td><strong>{tenant.name}</strong></td><td>{tenant.room} · {tenant.building}</td><td className="rent-cell">{tenant.leaseCoversPeriod ? formatCurrency(tenant.rent) : "—"}</td><td className="rent-cell">{formatCurrency(tenant.monthlyPaid)}</td><td className="rent-cell">{tenant.leaseCoversPeriod ? formatCurrency(monthlyBalance) : "—"}</td><td><span className={`status-pill ${!tenant.leaseCoversPeriod || !tenant.leaseHasStarted ? "pill-soon" : monthlyBalance === 0 ? "pill-paid" : tenant.monthlyPaid > 0 ? "pill-soon" : "pill-overdue"}`}><i />{monthlyStatus}</span></td><td>{tenant.leaseActive && tenant.balance > 0 && <button className="button button-outline" onClick={() => setPaymentTenant(tenant)} type="button">{t("Malizia Malipo")}</button>}</td></tr>;
+                })}{tenants.length === 0 && <tr><td className="empty-row" colSpan={7}>{t("Hakuna wapangaji waliokuwa kwenye mkataba katika mwezi huu.")}</td></tr>}</tbody></table></div>
               </section>
               <section className="panel full-page-panel">
                 <div className="panel-heading tenants-heading"><div><h2>{t("Miamala ya kodi")}</h2><p>{t("Orodha ya shughuli za mwezi uliochaguliwa")}</p></div></div>
                 <div className="table-scroll"><table><thead><tr><th>{t("MPANGAJI")}</th><th>{t("Chumba")}</th><th>{t("KIASI")}</th><th>{t("NJIA")}</th><th>{t("KUMBUKUMBU")}</th><th>{t("Mwezi wa kodi")}</th><th>{t("Tarehe ya malipo")}</th><th>{t("HALI")}</th></tr></thead><tbody>{monthlyTransactions.map((transaction) => (
-                  <tr key={transaction.id}><td><strong>{transaction.tenantName}</strong></td><td>{transaction.room}</td><td className="rent-cell">{formatCurrency(transaction.amount)}</td><td>{transaction.method}</td><td>{transaction.reference}</td><td>{billingRangeLabel(transaction, transactions, locale, dateLocale)}</td><td>{transaction.date}</td><td><span className={`status-pill ${transaction.status === "Imelipwa" ? "pill-paid" : "pill-overdue"}`}><i />{transaction.status}</span></td></tr>
+                  <tr key={transaction.id}><td><strong>{transaction.tenantName}</strong></td><td>{transaction.room}</td><td className="rent-cell">{formatCurrency(transaction.amount)}</td><td>{transaction.method}</td><td>{transaction.reference}</td><td>{billingRangeLabel(transaction, transactions, locale, dateLocale)}</td><td>{transaction.date}</td><td><span className={`status-pill ${transaction.status === "Imelipwa" ? "pill-paid" : "pill-overdue"}`}><i />{t(transaction.status)}</span></td></tr>
                 ))}{monthlyTransactions.length === 0 && <tr><td className="empty-row" colSpan={8}>{t("Hakuna malipo yaliyorekodiwa kwa mwezi huu.")}</td></tr>}</tbody></table></div>
               </section>
             </>
@@ -1411,12 +1831,15 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
             <>
               <section className="page-header"><div><div className="eyebrow">{t("UKUMBUSHO WA Kodi")}</div><h1>{t("Ukumbusho")}</h1><p>{t("Wapangaji wanaokaribia kuisha kodi na waliochelewa.")}</p></div></section>
               <section className="reminder-columns">
-                <article className="panel reminder-column"><div className="panel-heading"><div><h2>{t("Wanaokaribia kuisha")}</h2><p>{t("Siku 3–4 kabla ya tarehe ya mwisho")}</p></div><span className="reminder-count">{tenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").length}</span></div>{tenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").map((tenant) => (
+                <article className="panel reminder-column"><div className="panel-heading"><div><h2>{t("Wanaokaribia kuisha")}</h2><p>{t("Siku 3–4 kabla ya tarehe ya mwisho")}</p></div><span className="reminder-count">{activeTenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").length}</span></div>{activeTenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inakaribia").map((tenant) => (
                   <div className="message-card" key={tenant.id}><div className="tenant-cell"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><span><strong>{tenant.name}</strong><small>{tenant.room} · {tenant.building}</small></span></div><p className="reminder-message">Habari {tenant.name}, ukumbusho wa wema: muda wako wa kodi utaisha tarehe {tenant.due}. Tafadhali tunza kodi au lipa kwa njia yoyote ulioipendelea ili kuepuka kuvuruga makazi yako.</p><div className="message-actions"><button className="button button-outline" onClick={() => { void navigator.clipboard?.writeText(`Habari ${tenant.name}, ukumbusho wa wema: muda wako wa kodi utaisha tarehe ${tenant.due}. Tafadhali tunza kodi au lipa kwa njia yoyote ulioipendelea.`); setToast("Ujumbe umenakiliwa."); window.setTimeout(() => setToast(""), 3200); }} type="button">Nakili Ujumbe</button><a className="button button-primary" href={`https://wa.me/255${tenant.phone.replace(/[^0-9]/g, "").replace(/^0/, "")}?text=${encodeURIComponent(`Habari ${tenant.name}, ukumbusho wa wema: muda wako wa kodi utaisha tarehe ${tenant.due}. Tafadhali lipa ili kuepuka kuvuruga makazi yako.`)}`} target="_blank" rel="noreferrer">Tuma WhatsApp</a></div></div>
                 ))}</article>
-                <article className="panel reminder-column"><div className="panel-heading"><div><h2>{t("Waliochelewa")}</h2><p>{t("Ufuatiliaji wa mara moja")}</p></div><span className="reminder-count overdue-count">{owedCount}</span></div>{tenants.filter((tenant) => tenant.leaseHasStarted && tenant.status === "Inadaiwa").map((tenant) => (
-                  <div className="message-card overdue-card" key={tenant.id}><div className="tenant-cell"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><span><strong>{tenant.name}</strong><small>{tenant.room} · {tenant.building}</small></span></div><p className="reminder-message"><span style={{ display: "none" }}>deni</span>Habari {tenant.name}, kodi ya chumba {tenant.room} imechelewa. Tafadhali wasiliana na mwenye nyumba na lipa TZS {new Intl.NumberFormat("en-TZ").format(tenant.rent)} haraka iwezekanavyo.</p><div className="message-actions"><button className="button button-outline" onClick={() => { void navigator.clipboard?.writeText(`Habari ${tenant.name}, kodi ya chumba ${tenant.room} imechelewa. Tafadhali lipa TZS ${tenant.rent} haraka iwezekanavyo.`); setToast("Ujumbe umenakiliwa."); window.setTimeout(() => setToast(""), 3200); }} type="button">Nakili Ujumbe</button><a className="button button-primary" href={`https://wa.me/255${tenant.phone.replace(/[^0-9]/g, "").replace(/^0/, "")}?text=${encodeURIComponent(`Habari ${tenant.name}, kodi ya chumba ${tenant.room} imechelewa. Tafadhali lipa TZS ${tenant.rent} haraka iwezekanavyo.`)}`} target="_blank" rel="noreferrer">Tuma WhatsApp</a></div></div>
-                ))}</article>
+                <article className="panel reminder-column"><div className="panel-heading"><div><h2>{t("Waliochelewa")}</h2><p>{t("Ufuatiliaji wa mara moja")}</p></div><span className="reminder-count overdue-count">{owedCount}</span></div>{activeTenants.filter((tenant) => tenant.leaseCoversPeriod && tenant.leaseHasStarted && tenant.monthlyPaid < tenant.rent).map((tenant) => {
+                  const monthlyBalance = Math.max(0, tenant.rent - tenant.monthlyPaid);
+                  const balanceLabel = new Intl.NumberFormat("en-TZ").format(monthlyBalance);
+                  const message = `Habari ${tenant.name}, kodi ya chumba ${tenant.room} imechelewa. Tafadhali wasiliana na mwenye nyumba na lipa TZS ${balanceLabel} iliyobaki haraka iwezekanavyo.`;
+                  return <div className="message-card overdue-card" key={tenant.id}><div className="tenant-cell"><span className={`avatar avatar-${tenant.color}`}>{tenant.initials}</span><span><strong>{tenant.name}</strong><small>{tenant.room} · {tenant.building}</small></span></div><p className="reminder-message">{message}</p><div className="message-actions"><button className="button button-outline" onClick={() => { void navigator.clipboard?.writeText(message); setToast("Ujumbe umenakiliwa."); window.setTimeout(() => setToast(""), 3200); }} type="button">Nakili Ujumbe</button><a className="button button-primary" href={`https://wa.me/255${tenant.phone.replace(/[^0-9]/g, "").replace(/^0/, "")}?text=${encodeURIComponent(message)}`} target="_blank" rel="noreferrer">Tuma WhatsApp</a></div></div>;
+                })}</article>
               </section>
             </>
           )}
@@ -1425,11 +1848,25 @@ export default function Dashboard({ ownerName }: { ownerName: string }) {
 
       {showModal && <Modal buildings={buildings} onClose={() => setShowModal(false)} onSubmit={addTenant} />}
       {showBuildingModal && <BuildingModal onClose={() => setShowBuildingModal(false)} onSubmit={addBuilding} />}
+      {buildingToEdit && <EditBuildingModal building={buildingToEdit} onClose={() => setBuildingToEdit(null)} onSubmit={editBuilding} saving={savingBuilding} />}
+      {tenantToMoveOut && <MoveOutModal tenant={tenantToMoveOut} onClose={() => setTenantToMoveOut(null)} onSubmit={moveOutTenant} saving={movingOut} />}
+      {buildingToDelete && (
+        <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !deletingBuilding) setBuildingToDelete(null); }}>
+          <section aria-labelledby="delete-building-title" aria-modal="true" className="modal-card" role="alertdialog">
+            <div className="modal-heading"><div><span className="eyebrow">{t("TAHADHARI")}</span><h2 id="delete-building-title">{t("Futa jengo?")}</h2></div><button aria-label={t("Funga dirisha")} className="icon-button" disabled={deletingBuilding} onClick={() => setBuildingToDelete(null)} type="button"><Icon name="close" /></button></div>
+            <div className="tenant-form">
+              <p className="delete-warning">{t("Ukithibitisha, jengo hili, vyumba vyake, mikataba na miamala inayohusiana navyo vitaondolewa kabisa.")}</p>
+              <p className="delete-building-name"><strong>{buildingToDelete.name}</strong></p>
+              <div className="modal-actions"><button className="button button-quiet" disabled={deletingBuilding} onClick={() => setBuildingToDelete(null)} type="button">{t("Ghairi")}</button><button className="button button-danger" disabled={deletingBuilding} onClick={() => { void deleteBuilding(); }} type="button"><Icon name="trash" size={16} />{deletingBuilding ? t("Inafuta...") : t("Thibitisha")}</button></div>
+            </div>
+          </section>
+        </div>
+      )}
       {selectedTenant && <TenantProfileModal onAddPayment={(tenant) => { setSelectedTenant(null); setPaymentTenant(tenant); }} onClose={() => setSelectedTenant(null)} tenant={selectedTenant} transactions={transactions} />}
-      {paymentTenant && <PaymentModal billingPeriod={selectedPeriod} onClose={() => setPaymentTenant(null)} onSubmit={recordPayment} tenant={paymentTenant} />}
+      {paymentTenant && <PaymentModal onClose={() => setPaymentTenant(null)} onSubmit={recordPayment} tenant={paymentTenant} />}
       {inviteRoom && <TenantInviteModal emailSent={createdInvite?.emailSent ?? false} inviteUrl={createdInvite?.url ?? ""} onClose={() => { setInviteRoom(null); setCreatedInvite(null); }} onSubmit={createTenantInvite} room={inviteRoom} />}
       {showSupportModal && <SupportModal onClose={() => setShowSupportModal(false)} ownerName={ownerName} />}
-      {toast && <div aria-live="polite" className="toast"><span className="toast-check"><Icon name="check" size={15} /></span>{toast}</div>}
+      {toast && <div aria-live="polite" className={`toast toast-${toastStatus}`} role={toastStatus === "error" ? "alert" : "status"}><span className="toast-check"><Icon name={toastStatus === "error" ? "close" : toastStatus === "success" ? "check" : "bell"} size={15} /></span>{toast}</div>}
     </main>
   );
 }

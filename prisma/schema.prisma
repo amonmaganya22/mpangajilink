@@ -16,6 +16,7 @@ enum RoomStatus {
 enum LeaseStatus {
   ACTIVE
   ENDED
+  MOVED_OUT
 }
 
 enum PaymentMethod {
@@ -107,6 +108,8 @@ model Lease {
   endDate     DateTime    @db.Date
   monthlyRent Int
   status      LeaseStatus @default(ACTIVE)
+  moveOutDate DateTime?   @db.Date
+  moveOutReason String?
   tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   room        Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
   payments    Payment[]
@@ -128,7 +131,6 @@ model Payment {
   lease     Lease         @relation(fields: [leaseId], references: [id], onDelete: Restrict)
   createdAt DateTime      @default(now())
 
-  @@unique([leaseId, period])
   @@index([period])
 }
 
