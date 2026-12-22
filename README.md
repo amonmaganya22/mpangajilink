@@ -13,6 +13,21 @@ npm run dev
 
 Fungua `http://localhost:3000`; utaelekezwa kwenye dashboard au ukurasa wa kuingia. Sajili mwenye nyumba kupitia `/sign-up` au `/sign-in`. Kwa build ya uzalishaji, tumia `npm run build` kisha `npm start`. `npm run typecheck` hukagua aina za TypeScript. Ukifanya `npm run build` wakati `next dev` inaendelea, anzisha upya dev server ili assets za `.next` zilingane.
 
+## Kuendesha kwa Docker na Nginx
+
+Kwa mtiririko kamili wa kuandaa DNS, secrets, database, Certbot, HTTPS, renewal na uendeshaji wa kila siku, fuata [mwongozo wa deployment](./docs/deployment.md).
+
+Hakikisha Docker Engine na Docker Compose v2 zimesakinishwa. DNS ya `mpangajilink.co.tz` na `www.mpangajilink.co.tz` ielekee kwenye seva hii; ports 80 na 443 zitumike na Nginx ya host. Nakili `.env.example` kuwa `.env`, kisha weka `POSTGRES_PASSWORD`, `NEXTAUTH_SECRET` na `NIDA_ENCRYPTION_KEY` salama. Kwa `POSTGRES_PASSWORD`, tumia nenosiri lenye nguvu la herufi na namba tu ili liingie vizuri kwenye `DATABASE_URL`. `APP_URL` ya uzalishaji iwe `https://mpangajilink.co.tz`.
+
+```bash
+cp .env.example .env
+docker compose up --build -d
+```
+
+Nginx ya host huproxy trafiki kwenda app ya Docker kwenye `127.0.0.1:3000`; PostgreSQL hubaki ndani ya Docker network. Kwa usanidi wa host Nginx na Certbot, pamoja na migrations, renewal na troubleshooting, fuata [mwongozo wa deployment](./docs/deployment.md).
+
+Fungua programu kupitia `https://mpangajilink.co.tz`. Kontena la app huendesha `prisma migrate deploy` kabla ya kuanza. Data ya PostgreSQL huhifadhiwa kwenye Docker volume `postgres_data`. Tazama logi kwa `docker compose logs -f app db`; `docker compose down` husimamisha huduma bila kufuta volume.
+
 ## Kuanzisha database na backend
 
 1. Nakili `.env.example` kuwa `.env` na weka `DATABASE_URL` ya PostgreSQL.

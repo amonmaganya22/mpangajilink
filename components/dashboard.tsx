@@ -1365,14 +1365,14 @@ export default function Dashboard({ ownerName, ownerEmail }: { ownerName: string
           </button>
         </div>
 
-        <a className="profile-card" href="/profile">
+        <span className="profile-card">
         <span className="avatar avatar-owner">{ownerInitials}</span>
           <span className="profile-copy">
           <strong>{ownerName}</strong>
             <small>{ownerEmail || t("Mwenye nyumba")}</small>
           </span>
           <Icon name="dots" size={18} />
-        </a>
+        </span>
       </aside>
 
       <section className="main-area">
