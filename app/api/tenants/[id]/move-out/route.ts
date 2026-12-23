@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { LeaseStatus, RoomStatus } from "@prisma/client";
+import { LeaseStatus, RoomStatus, UserRole } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
 import { apiErrorResponse } from "@/lib/api-error";
@@ -17,7 +17,7 @@ export async function POST(
 ) {
   let ownerId: string | null;
   try {
-    ownerId = await getAuthenticatedUserId();
+    ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   } catch (error) {
     return apiErrorResponse(error, "POST /api/tenants/[id]/move-out authentication failed");
   }

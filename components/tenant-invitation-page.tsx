@@ -142,7 +142,7 @@ export function TenantInvitationPage({ token }: { token: string }) {
           <div><small>{t("Kodi ya mwezi")}</small><strong>TZS {new Intl.NumberFormat(dateLocale[locale]).format(invitation.monthlyRent)}</strong></div>
           <div><small>{t("Tarehe ya kuanza kodi")}</small><span>{formatDate(invitation.startDate)}</span></div>
           <div><small>{t("Tarehe ya kuisha kodi")}</small><span>{formatDate(invitation.endDate)}</span></div>
-          <div className="invite-email"><small>{t("Mwaliko umetumwa kwa")}</small><span>{invitation.email}</span></div>
+          <div className="invite-email"><small>{t("Barua pepe ya akaunti")}</small><span>{invitation.email}</span></div>
         </div>
 
         {accountMismatch ? (

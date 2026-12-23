@@ -29,6 +29,7 @@ export const authOptions: NextAuthOptions = {
         if (!user || !(await compare(parsed.data.password, user.passwordHash))) {
           return null;
         }
+        if (!user.isActive) throw new Error("ACCOUNT_SUSPENDED");
 
         return {
           id: user.id,
@@ -49,9 +50,9 @@ export const authOptions: NextAuthOptions = {
       } else if (typeof token.userId === "string") {
         const account = await prisma.user.findUnique({
           where: { id: token.userId },
-          select: { role: true, sessionVersion: true },
+          select: { role: true, sessionVersion: true, isActive: true },
         });
-        if (!account || account.sessionVersion !== token.sessionVersion) {
+        if (!account || !account.isActive || account.sessionVersion !== token.sessionVersion) {
           token.invalidated = true;
           delete token.role;
         } else {

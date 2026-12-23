@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { LeaseStatus, RoomStatus } from "@prisma/client";
+import { LeaseStatus, RoomStatus, UserRole } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
 import { prisma } from "@/lib/prisma";
@@ -12,7 +12,7 @@ export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const ownerId = await getAuthenticatedUserId();
+  const ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   if (!ownerId) {
     return NextResponse.json({ error: "Ingia kwanza ili kubadili hali ya chumba." }, { status: 401 });
   }

@@ -39,6 +39,7 @@ model User {
   email               String               @unique
   passwordHash        String
   role                UserRole             @default(LANDLORD)
+  isActive            Boolean              @default(true)
   sessionVersion      Int                  @default(0)
   buildings           Building[]
   tenants             Tenant[]             @relation("OwnedTenants")
@@ -47,6 +48,18 @@ model User {
   invitations         TenantInvitation[]
   createdAt           DateTime             @default(now())
   updatedAt           DateTime             @updatedAt
+}
+
+model AdminAuditLog {
+  id        String   @id @default(cuid())
+  actorId   String
+  targetId  String
+  action    String
+  changes   String
+  createdAt DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([targetId, createdAt])
 }
 
 model Building {
@@ -113,6 +126,7 @@ model Lease {
   tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
   room        Room        @relation(fields: [roomId], references: [id], onDelete: Restrict)
   payments    Payment[]
+  receipts    PaymentReceipt[]
   createdAt   DateTime    @default(now())
   updatedAt   DateTime    @updatedAt
 
@@ -128,10 +142,28 @@ model Payment {
   method    PaymentMethod
   reference String?
   paidAt    DateTime
+  receiptId String?
   lease     Lease         @relation(fields: [leaseId], references: [id], onDelete: Restrict)
+  receipt   PaymentReceipt? @relation(fields: [receiptId], references: [id], onDelete: SetNull)
   createdAt DateTime      @default(now())
 
   @@index([period])
+  @@index([receiptId])
+}
+
+model PaymentReceipt {
+  id          String        @id @default(cuid())
+  leaseId     String
+  amount      Int
+  method      PaymentMethod
+  reference   String?
+  paidAt      DateTime
+  lease       Lease         @relation(fields: [leaseId], references: [id], onDelete: Restrict)
+  allocations Payment[]
+  createdAt   DateTime      @default(now())
+
+  @@unique([leaseId, reference])
+  @@index([leaseId, paidAt])
 }
 
 model PasswordResetToken {

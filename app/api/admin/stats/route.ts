@@ -7,7 +7,7 @@ export async function GET() {
   const adminId = await getAuthenticatedUserId(UserRole.ADMIN);
   if (!adminId) return NextResponse.json({ error: "Huna ruhusa ya kuona takwimu hizi." }, { status: 403 });
 
-  const [users, landlords, tenants, buildings, rooms, activeLeases, payments] = await Promise.all([
+  const [users, landlords, tenants, buildings, rooms, activeLeases, payments, receipts, legacyPayments] = await Promise.all([
     prisma.user.count(),
     prisma.user.count({ where: { role: UserRole.LANDLORD } }),
     prisma.tenant.count(),
@@ -15,6 +15,8 @@ export async function GET() {
     prisma.room.count(),
     prisma.lease.count({ where: { status: "ACTIVE" } }),
     prisma.payment.aggregate({ _sum: { amount: true }, _count: { id: true } }),
+    prisma.paymentReceipt.count(),
+    prisma.payment.count({ where: { receiptId: null } }),
   ]);
   return NextResponse.json({
     stats: {
@@ -24,7 +26,7 @@ export async function GET() {
       buildings,
       rooms,
       activeLeases,
-      payments: payments._count.id,
+      payments: receipts + legacyPayments,
       collectedAmount: payments._sum.amount ?? 0,
     },
   });

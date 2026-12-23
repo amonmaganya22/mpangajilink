@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { UserRole } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
 import { apiErrorResponse } from "@/lib/api-error";
@@ -13,7 +14,7 @@ const buildingSchema = z.object({
 export async function GET() {
   let ownerId: string | null;
   try {
-    ownerId = await getAuthenticatedUserId();
+    ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   } catch (error) {
     return apiErrorResponse(error, "GET /api/buildings authentication failed");
   }
@@ -37,7 +38,7 @@ export async function GET() {
 export async function POST(request: Request) {
   let ownerId: string | null;
   try {
-    ownerId = await getAuthenticatedUserId();
+    ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   } catch (error) {
     return apiErrorResponse(error, "POST /api/buildings authentication failed");
   }

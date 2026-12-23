@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { UserRole } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
 import { apiErrorResponse } from "@/lib/api-error";
@@ -13,7 +14,7 @@ const buildingUpdateSchema = z.object({
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   let ownerId: string | null;
   try {
-    ownerId = await getAuthenticatedUserId();
+    ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   } catch (error) {
     return apiErrorResponse(error, "PATCH /api/buildings authentication failed");
   }
@@ -96,7 +97,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   let ownerId: string | null;
   try {
-    ownerId = await getAuthenticatedUserId();
+    ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   } catch (error) {
     return apiErrorResponse(error, "DELETE /api/buildings authentication failed");
   }
@@ -121,6 +122,7 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
 
       if (leaseIds.length > 0) {
         await transaction.payment.deleteMany({ where: { leaseId: { in: leaseIds } } });
+        await transaction.paymentReceipt.deleteMany({ where: { leaseId: { in: leaseIds } } });
         await transaction.lease.deleteMany({ where: { id: { in: leaseIds } } });
       }
 

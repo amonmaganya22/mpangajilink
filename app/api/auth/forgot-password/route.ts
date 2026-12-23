@@ -1,8 +1,7 @@
-import { createHash, randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { sendAppEmail } from "@/lib/email";
+import { sendPasswordResetLink } from "@/lib/password-reset";
 
 const requestSchema = z.object({
   email: z.string().trim().email().max(254).transform((email) => email.toLowerCase()),
@@ -27,33 +26,12 @@ export async function POST(request: Request) {
 
   const user = await prisma.user.findUnique({
     where: { email: parsed.data.email },
-    select: { id: true, email: true, name: true },
+    select: { id: true, email: true, name: true, isActive: true },
   });
-  if (!user) return NextResponse.json(genericResponse);
+  if (!user || !user.isActive) return NextResponse.json(genericResponse);
 
-  const token = randomBytes(32).toString("base64url");
-  const tokenHash = createHash("sha256").update(token).digest("hex");
-  await prisma.$transaction([
-    prisma.passwordResetToken.deleteMany({ where: { userId: user.id, usedAt: null } }),
-    prisma.passwordResetToken.create({
-      data: {
-        userId: user.id,
-        tokenHash,
-        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
-      },
-    }),
-  ]);
-
-  const resetUrl = new URL("/reset-password", request.url);
-  resetUrl.searchParams.set("token", token);
-  const safeUrl = resetUrl.toString();
   try {
-    await sendAppEmail(
-      user.email,
-      "Badili nenosiri la MpangajiLink",
-      `Habari ${user.name}, tumepokea ombi la kubadili nenosiri lako. Fungua kiungo hiki ndani ya saa moja: ${safeUrl}\nIkiwa hukuomba mabadiliko haya, puuza ujumbe huu.`,
-      `<p>Habari ${user.name},</p><p>Tumepokea ombi la kubadili nenosiri lako.</p><p><a href="${safeUrl}">Weka nenosiri jipya</a> (kiungo kitaisha baada ya saa moja).</p><p>Ikiwa hukuomba mabadiliko haya, puuza ujumbe huu.</p>`,
-    );
+    await sendPasswordResetLink(user, request.url);
   } catch (error) {
     console.error("Failed to send password-reset email:", error);
   }

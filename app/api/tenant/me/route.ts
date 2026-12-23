@@ -11,15 +11,19 @@ export async function GET() {
   const tenant = await prisma.tenant.findUnique({
     where: { userId: tenantUserId },
     include: {
+      user: { select: { name: true, email: true } },
       owner: { select: { name: true, email: true } },
       leases: {
-        where: { status: "ACTIVE" },
         include: {
           room: {
             include: { building: { select: { name: true, location: true } } },
           },
-          payments: { orderBy: { period: "desc" }, take: 12 },
+          payments: {
+            include: { receipt: { select: { id: true, amount: true } } },
+            orderBy: [{ period: "desc" }, { paidAt: "desc" }],
+          },
         },
+        orderBy: { startDate: "desc" },
       },
     },
   });
@@ -30,6 +34,8 @@ export async function GET() {
     return NextResponse.json({
       tenant: {
         ...profile,
+        accountEmail: tenant.user?.email ?? null,
+        name: tenant.name || tenant.user?.name || "",
         identityNumber: identityNumberEncrypted ? decryptSensitiveValue(identityNumberEncrypted) : null,
       },
     });

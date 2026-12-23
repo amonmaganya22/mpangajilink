@@ -3,7 +3,6 @@ import { NextResponse } from "next/server";
 import { RoomStatus, UserRole } from "@prisma/client";
 import { z } from "zod";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
-import { sendAppEmail } from "@/lib/email";
 import { prisma } from "@/lib/prisma";
 
 const invitationSchema = z.object({
@@ -40,7 +39,8 @@ export async function POST(request: Request) {
 
   const rawToken = randomBytes(32).toString("base64url");
   const tokenHash = createHash("sha256").update(rawToken).digest("hex");
-  const invitation = await prisma.tenantInvitation.create({
+  const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  await prisma.tenantInvitation.create({
     data: {
       ownerId,
       roomId: room.id,
@@ -49,29 +49,10 @@ export async function POST(request: Request) {
       startDate: parsed.data.startDate,
       endDate: parsed.data.endDate,
       monthlyRent: parsed.data.monthlyRent,
-      expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+      expiresAt,
     },
-    select: { id: true },
   });
 
   const inviteUrl = new URL(`/invite/${rawToken}`, process.env.NEXTAUTH_URL || request.url).toString();
-  let emailSent = false;
-  try {
-    await sendAppEmail(
-      parsed.data.email,
-      "Mwaliko wa upangaji wa MpangajiLink",
-      `Mwenye nyumba amekualika kukamilisha usajili wa chumba ${room.number} katika ${room.building.name}. Fungua kiungo hiki ndani ya siku 7: ${inviteUrl}`,
-      `<p>Mwenye nyumba amekualika kukamilisha usajili wa chumba <strong>${room.number}</strong> katika <strong>${room.building.name}</strong>.</p><p><a href="${inviteUrl}">Kamilisha usajili wa mpangaji</a> (kiungo kitaisha baada ya siku 7).</p>`,
-    );
-    emailSent = true;
-  } catch (error) {
-    console.error("Failed to send tenant invitation email:", error);
-    await prisma.tenantInvitation.delete({ where: { id: invitation.id } });
-    return NextResponse.json(
-      { error: "Imeshindikana kutuma mwaliko. Kagua mipangilio ya SMTP kisha ujaribu tena." },
-      { status: 503 },
-    );
-  }
-
-  return NextResponse.json({ inviteUrl, emailSent, expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) }, { status: 201 });
+  return NextResponse.json({ inviteUrl, expiresAt }, { status: 201 });
 }

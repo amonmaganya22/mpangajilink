@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { LeaseStatus } from "@prisma/client";
+import { LeaseStatus, UserRole } from "@prisma/client";
 import { getAuthenticatedUserId } from "@/lib/api-auth";
 import { decryptSensitiveValue } from "@/lib/encryption";
 import { prisma } from "@/lib/prisma";
@@ -8,7 +8,7 @@ export async function GET(
   _request: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const ownerId = await getAuthenticatedUserId();
+  const ownerId = await getAuthenticatedUserId(UserRole.LANDLORD);
   if (!ownerId) {
     return NextResponse.json({ error: "Ingia kwanza ili kuona taarifa za mpangaji." }, { status: 401 });
   }
